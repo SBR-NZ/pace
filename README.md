@@ -4,13 +4,13 @@ Pace is made by SBR (Simply Better Reports). PACE is one folder that keeps your 
 
 ## Get PACE
 
-You need Python 3, git and a copy of this repository on your computer (`git clone https://github.com/SBR-NZ/pace.git`). From the repository folder, run one command, replacing `<place>` with an existing folder you choose:
+You need Python 3.9 or later, git and a copy of this repository on your computer (`git clone https://github.com/SBR-NZ/pace.git`). From the repository folder, run one command, replacing `<place>` with an existing folder you choose:
 
 ```text
 python3 get-pace.py --to <place>
 ```
 
-It finds the newest release, shows its tag and full commit, and creates `<place>/PACE` holding only the PACE folder. It also writes `PACE/Release record/Installed release.md`, which notes where the release came from and which release it is, so a later update check needs nothing typed in. If `<place>` already has a PACE folder, it stops and changes nothing; update that folder instead. Open `PACE/Pace.md` when you start a chat; it links to the rest of the help. In your first chat, ask your assistant to set up Pace: the Getting started add-in takes you through your name, time zone, first projects, add-ins and assistants.
+It checks the Python first, finds the newest release, shows its tag and full commit, and creates `<place>/PACE` holding only the PACE folder. It also writes `PACE/Release record/Installed release.md`, which notes where the release came from and which release it is, so a later update check needs nothing typed in. If `<place>` already has a PACE folder, it stops and changes nothing; update that folder instead. If this computer's Python cannot read time zones, as on Windows until Python's `tzdata` package is installed, it says so, since Pace's date searches and overview need them. Open `PACE/Pace.md` when you start a chat; it links to the rest of the help. In your first chat, ask your assistant to set up Pace: the Getting started add-in takes you through your name, time zone, first projects, add-ins and assistants.
 
 ## Update PACE
 

@@ -17,7 +17,10 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import platform
 import re
+import shutil
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -211,9 +214,11 @@ def check_pace_md(pace: Path, text: str, found: Findings, people: dict, steps: l
     try:
         zone_name, _ = pr.owner_time_zone(pace)
     except ValueError as error:
+        reads = ("run Pace's tools with Python 3.9 or later, such as the newest from python.org" if pr.ZoneInfo is None
+                 else "on Windows, install Python's tzdata package on the owner's yes, such as with "
+                 "`python -m pip install tzdata`")
         found.add("warning", "time-zone", f"Pace.md's time zone cannot be used here: {error}. Date searches and the overview "
-                  "stop rather than guess.", "Keep one Time zone line, with a name such as Pacific/Auckland; on Windows, "
-                  "install Python's tzdata package.")
+                  "stop rather than guess.", f"Keep one Time zone line, with a name such as Pacific/Auckland; {reads}.")
     else:
         if not zone_name:
             found.add("note", "time-zone", "Pace.md names no time zone, so dates use each record's own written date, which "
@@ -604,6 +609,7 @@ def check_projects(pace: Path, found: Findings, folder) -> list:
                   f"{'has' if len(unlabelled) == 1 else 'have'} no Pace project.md: {listed(unlabelled)}.",
                   "Ask the owner what each one is: make it a project, or move it into a project's Documents folder, as "
                   "projects help describes.", files=unlabelled)
+    check_project_names(found, projects)
     check_numbers(pace, found, projects)
     if folder is not None:
         known = {entry["id"] for entry in projects}
@@ -627,6 +633,130 @@ def check_projects(pace: Path, found: Findings, folder) -> list:
                           "help describes.", requests=requests)
     found.checked.append(f"{pr.PROJECTS_DIR}/: {plural(len(projects), 'project')}.")
     return projects
+
+
+def check_project_names(found: Findings, projects: list) -> None:
+    """Two projects with one parent, by their Pace project.md, and one name, wherever their folders are now: pages show
+    them alike, and a later one may have the folder name and number of an earlier one moved away, so the earlier one's
+    recorded paths lead into it."""
+    names: dict = {}
+    for entry in projects:
+        names.setdefault((entry["parent"] or pr.NO_PROJECT, pr.name_key(entry["name"])), []).append(entry)
+    parents = {entry["id"]: entry["name"] for entry in projects}
+    for (parent, _), entries in sorted(names.items()):
+        ids = {entry["id"] for entry in entries}
+        if len(ids) < 2:
+            continue  # one id in two folders is named as two folders with one id
+        whose = "with no parent" if parent == pr.NO_PROJECT else f"of {parents.get(parent, parent)}"
+        folders = sorted(entry["folder"] for entry in entries)
+        found.add("warning", "project-names", f"{plural(len(ids), 'project')} {whose} are named {entries[0]['name']}: "
+                  f"{listed(f'{folder}/' for folder in folders)}. Pages show them alike, and paths recorded for one can "
+                  "lead into another.", rename_advice(entries), files=folders)
+
+
+def rename_advice(entries: list) -> str:
+    """Rename every project but the one made first, by each Pace project.md's created time: a later one may have taken
+    the first one's folder name and number, and only renaming it stops the first one's recorded paths leading into it."""
+    first: dict = {}
+    for entry in entries:
+        moment = pr.parse_time(entry.get("created") or "")
+        if moment is None:
+            first = {}
+            break
+        first[entry["id"]] = min(moment, first.get(entry["id"], moment))
+    ids = ("Records name projects by id, so they are not affected, except a confirmation of a file in a renamed folder, "
+           "which then needs the owner's words again.")
+    if not first or len(set(first.values())) < len(first):
+        return ("On the owner's yes, rename all but the one made first, keeping each number, such as by adding a year, so "
+                f"paths recorded for the first no longer lead into the others. {ids}")
+    oldest = min(first, key=first.get)
+    later = sorted(entry["folder"] for entry in entries if entry["id"] != oldest)
+    each, into = ("its", "it") if len(later) == 1 else ("each", "them")
+    return (f"On the owner's yes, rename {listed(f'{folder}/' for folder in later)}, made after {oldest}, keeping {each} "
+            f"number, such as by adding a year, so paths recorded for {oldest} no longer lead into {into}. {ids}")
+
+
+def time_zones_readable() -> bool:
+    """Whether this Python reads time zones: Python 3.8 cannot at all, and Windows' Python only once its tzdata package
+    is installed."""
+    if pr.ZoneInfo is None:
+        return False
+    try:
+        pr.ZoneInfo("UTC")
+    except Exception:  # noqa: BLE001 - any failure means time zones cannot be read here
+        return False
+    return True
+
+
+def git_state() -> str:
+    """"runs", "missing", "stand-in" or "fails": git, which updates need, run as the updater runs it. On a Mac,
+    /usr/bin/git is only Apple's stand-in until its Command Line Tools are installed, and running it then opens a window
+    offering them, so xcode-select is asked first."""
+    if platform.system() == "Darwin":
+        found = shutil.which("git")
+        if found and "/usr/bin/git" in (found, os.path.realpath(found)) and not apple_tools():
+            return "stand-in"
+    try:
+        return "runs" if succeeds("git", "--version") else "fails"
+    except FileNotFoundError:
+        return "missing"
+
+
+def apple_tools() -> bool:
+    """Whether Apple's Command Line Tools, or Xcode, are installed on this Mac: only then does xcode-select name a folder."""
+    try:
+        return succeeds("xcode-select", "-p")
+    except FileNotFoundError:
+        return False
+
+
+def succeeds(*command: str) -> bool:
+    """True when the command runs and succeeds; FileNotFoundError when it is not on this computer."""
+    try:
+        done = subprocess.run(command, capture_output=True, timeout=30, check=False)
+    except FileNotFoundError:
+        raise
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def check_this_computer(pace: Path, found: Findings) -> None:
+    """What this computer's Python and git can do for Pace, so anything missing is said before it is needed."""
+    version = sys.version_info[:2]
+    zones = time_zones_readable()
+    git = git_state()
+    if version < (3, 9):
+        found.add("warning", "this-computer", f"This computer runs Python {version[0]}.{version[1]}: Pace's tools need Python "
+                  "3.9 or later, and older ones cannot read time zones.", "Install Python 3.9 or later, such as the newest "
+                  "from python.org, and run Pace's tools with it.")
+    elif not zones:
+        try:
+            named = pr.owner_time_zone(pace)[0]
+        except ValueError:
+            named = "named"  # Pace.md names one that cannot be used here: the time zone check says so
+        if not named:
+            found.add("note", "this-computer", "This computer's Python cannot read time zones, as on Windows until Python's "
+                      "tzdata package is installed. Once Pace.md names the owner's time zone, date searches and the overview "
+                      "stop rather than guess.", "On the owner's yes, install it with the Python that runs Pace's tools, "
+                      "such as `python -m pip install tzdata`.")
+    if git == "missing":
+        found.add("note", "this-computer", "git is not installed on this computer, so Pace's updates cannot be checked for "
+                  "or installed from it.", "Install git, such as from git-scm.com, if updates are to be run from this "
+                  "computer; another computer with git can run them instead.")
+    elif git == "stand-in":
+        found.add("note", "this-computer", "git on this Mac is only Apple's stand-in until its Command Line Tools are "
+                  "installed, so Pace's updates cannot be checked for or installed from it yet.", "If updates are to be "
+                  "run from this Mac, install Apple's Command Line Tools on the owner's yes, such as with "
+                  "`xcode-select --install`; another computer with git can run the updates instead.")
+    elif git == "fails":
+        found.add("note", "this-computer", "git is on this computer but did not run, so Pace's updates cannot be checked "
+                  "for or installed from it.", "Check that `git --version` runs in a terminal, and reinstall git, such as "
+                  "from git-scm.com, if it does not; another computer with git can run the updates instead.")
+    said = {"runs": "git runs", "missing": "git not found", "stand-in": "git only Apple's stand-in",
+            "fails": "git does not run"}[git]
+    found.checked.append(f"This computer: Python {platform.python_version()}, time zones {'readable' if zones else 'not readable'}"
+                         f", {said}.")
 
 
 def check_numbers(pace: Path, found: Findings, projects: list) -> None:
@@ -891,6 +1021,7 @@ def run(args) -> tuple:
     if not pace.is_dir():
         return {"status": "not-checked", "message": f"{pace} is not a folder here, so nothing was checked."}, 1
     today = dt.datetime.now().astimezone().date()
+    check_this_computer(pace, found)
     check_folders(pace, found)
     steps = pr.old_folder_steps(pace)
     folder, people = check_records(pace, found)

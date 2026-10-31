@@ -2,6 +2,19 @@
 
 Versions use `MAJOR.MINOR.PATCH`. This file describes repository changes, not an installation receipt or an owner's approval.
 
+## 3.17.0 - One name per project, and what Pace needs said up front
+
+- **A project's name is its own within its parent.** The record tool's `project-new` refuses a name that another project with the same parent already has, wherever that project's folder is now, such as moved into `99. Archive/`, even when a folder of that name is left where it was, and says which. Until now, two projects of one name looked the same on every page, and the new one could even get the old one's number, so that paths recorded for the old one led into it. The same name with different parents is still fine, such as `Budget 2027` for two clients. It also says when some of `1 Projects/` could not be checked, since a project there with the same id or name could not be ruled out.
+- The health check warns when two projects with one parent already share a name, and says which to rename on the owner's yes: the one made later.
+- **What this computer needs is said up front.** Getting started runs the health check first, and it now says:
+  - when this computer's Python is older than 3.9;
+  - when Python cannot read time zones, as on Windows until its `tzdata` package is installed, even before `Pace.md` names one;
+  - when git, which updates need, is missing or does not run, such as a Mac's stand-in before Apple's Command Line Tools are installed.
+
+  `get-pace.py` stops on a Python older than 3.9 before reading anything else, and can say why on any Python from 3.6. It also says when time zones cannot be read.
+- Help: projects, the health check, the Getting started add-in and the README say so.
+- Tests cover a project's name taken by one moved away, even with a folder left where it was, the same name in another parent, the warning for names already shared, each thing this computer may lack, and `get-pace.py`'s checks, with a Python that cannot read time zones run for real; and each finding of the release's independent review.
+
 ## 3.16.2 - Windows and macOS
 
 - **The checks run on Linux, Windows and macOS** for each pull request: on Linux with Python 3.9 and the newest Python, on Windows with the newest Python, and on macOS with Apple's own `python3`. Each check that does not pass is noted on the pull request, and every one is listed on the run's summary page (`.github/`).

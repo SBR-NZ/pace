@@ -1,4 +1,5 @@
-"""The tools and their checks say Python 3.8 or later, so none of them may need a newer Python to load.
+"""Pace needs Python 3.9 or later, but its tools, their checks and get-pace.py still load on Python 3.8, so that they can
+say so there rather than stop with an error.
 
 This reads the source rather than running an old Python, which may not be installed.
 """

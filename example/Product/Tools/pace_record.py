@@ -2,7 +2,7 @@
 """Pace records and projects: create, read back and search.
 
 Formats: record-1 (files in Record/) and project-1 (the "Pace project.md" file
-in a project folder). Standard library only; any python3 from 3.8 on.
+in a project folder). Standard library only; Python 3.9 or later.
 
 Plain help, including how to do all of this by hand:
 Product/Help/records.md, Product/Help/record-format.md, Product/Help/projects.md,
@@ -975,6 +975,18 @@ def scan_projects(pace: Path):
 
 def project_ids(pace: Path) -> set:
     return {entry["id"] for entry in scan_projects(pace)[0]}
+
+
+# Issues of a scan that leave a project unread: one in such a folder is not among the projects found.
+PROJECTS_NOT_READ = ("unreadable", "too-many-folders", "too-deep", "damaged")
+
+
+def holds_project(folder: Path) -> bool:
+    """True only when the folder is seen to hold a Pace project.md."""
+    try:
+        return (folder / PROJECT_FILE).exists()
+    except OSError:
+        return False
 
 
 def unknown_project_issues(pace: Path, records: list) -> list:
@@ -2305,12 +2317,12 @@ def cmd_project_new(args) -> tuple:
     for entry in projects:
         by_id.setdefault(entry["id"], []).append(entry)
     if parent == NO_PROJECT:
-        level = base
+        level, whose = base, "with no parent"
     else:
         parents = by_id.get(parent, [])
         if len(parents) != 1:
             return result("not-saved", f"Not saved: parent {parent} {'is not defined' if not parents else 'is defined more than once'} under {PROJECTS_DIR}/.", False)
-        level = pace / parents[0]["folder"]
+        level, whose = pace / parents[0]["folder"], f"of {parents[0]['name']}"
     # The folder is numbered after the others beside it. A folder already there with this name, numbered or not, is
     # used instead: this project when the command is repeated, or a folder the owner is making a project of.
     key = name_key(name)
@@ -2324,6 +2336,26 @@ def cmd_project_new(args) -> tuple:
     if len(same) > 1:
         return result("not-saved", f"Not saved: {rel(pace, level)}/ already has {len(same)} folders named {name}: "
                       f"{', '.join(sorted(same))}. Ask the owner which is the project. Nothing was created.", False)
+    # Another project of this name with the same parent, wherever its folder is now, such as moved into 99. Archive/,
+    # would look the same on every page, and the new folder could get its old number, leading the paths recorded for it
+    # into the new one. Only a folder beside that is already a project, this one or another, is left to the checks below:
+    # a folder of the owner's own, or one left empty where the other was, is not.
+    if not (same and holds_project(level / same[0])):
+        twins = [entry for entry in projects if (entry["parent"] or NO_PROJECT) == parent and entry["id"] != pid
+                 and name_key(entry["name"]) == key]
+        if twins:
+            named = ", ".join(f"{entry['folder']} (id {entry['id']})" for entry in twins)
+            beside = (f" {rel(pace, level / same[0])}/ has that name too, with no {PROJECT_FILE}: ask the owner what it is."
+                      if same else "")
+            return result("not-saved", f"Not saved: another project {whose} is already named {twins[0]['name']}: {named}. "
+                          "Pages would show the two alike, and the new folder could get the other's old number, so paths "
+                          "recorded for the other would lead into it. Give this project a name of its own, such as one "
+                          f"with its year, or ask the owner whether that project is the one meant.{beside} Nothing was "
+                          "created.", False, same_name=[entry["folder"] for entry in twins])
+    # A project in a folder the scan could not read was not checked for, by id or by name.
+    unread = sorted({issue["folder"] for issue in issues if issue["type"] in PROJECTS_NOT_READ and issue.get("folder")})
+    unread_note = (f" Not all of {PROJECTS_DIR}/ could be checked, such as {unread[0]}/, so a project there with this "
+                   "id or name may have been missed." if unread else "")
     if not same and number is None:
         return result("not-saved", f"Not saved: every number from 01 to {HIGHEST_NUMBER} is taken in {rel(pace, level)}/. "
                       "Ask the owner which project this one belongs inside, and make it there with --parent; or free a "
@@ -2380,13 +2412,14 @@ def cmd_project_new(args) -> tuple:
         return result("conflict", f"Created {where}, but project id {pid} is now also used by {', '.join(clash)}. Ask the owner which to keep.",
                       False, id=pid, folder=where, placed=True)
     room, note = path_note(pace, folder)
+    not_read = {"not_read": unread} if unread else {}
     if not folders:
-        return result("saved", f"Saved and read back: project {pid} in {where} (with {working_dir(folder).name}/). {CLOUD_NOTE}{note}",
-                      True, id=pid, folder=where, parent=parent, path_room=room)
+        return result("saved", f"Saved and read back: project {pid} in {where} (with {working_dir(folder).name}/). {CLOUD_NOTE}{note}"
+                      f"{unread_note}", True, id=pid, folder=where, parent=parent, path_room=room, **not_read)
     made, missed = make_project_folders(folder, folders)
     return result("saved", f"Saved and read back: project {pid} in {where} (with {working_dir(folder).name}/). " + folders_message(where, made, missed, folder)
-                  + f" {CLOUD_NOTE}{note}", True, id=pid, folder=where, parent=parent, folders=made, path_room=room,
-                  **({"folders_not_made": missed} if missed else {}))
+                  + f" {CLOUD_NOTE}{note}{unread_note}", True, id=pid, folder=where, parent=parent, folders=made, path_room=room,
+                  **({"folders_not_made": missed} if missed else {}), **not_read)
 
 
 def make_project_folders(folder: Path, names: list) -> tuple:

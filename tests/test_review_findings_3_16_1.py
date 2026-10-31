@@ -461,9 +461,9 @@ class LimitTests(Case):
     def test_the_help_and_the_changelog_say_what_a_path_cannot_tell_apart(self):
         projects = flat(HELP / "projects.md")
         self.assertIn("A record finds whichever folder now has the name and number it wrote, even one made since, such as a "
-                      "new project given the name and number of one moved away or deleted: so give a new project a name "
-                      "no project there has had before, and never give a number to another folder of the same name.",
-                      projects)
+                      "new project given the name and number of one since deleted. The record tool refuses a name another "
+                      "project there still has, but cannot know one deleted, so give a new project a name no project "
+                      "there has had before, and never give a number to another folder of the same name.", projects)
         self.assertIn("A path written before numbering holds no numbers, so where its project has since been renamed, moved "
                       "or deleted and another of the same name made, it can lead to the other.", projects)
         changelog = flat(CHANGELOG).split("## 3.16.0 - ")[0]
