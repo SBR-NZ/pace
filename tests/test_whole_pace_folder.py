@@ -93,14 +93,16 @@ class WholePaceFolderTest(unittest.TestCase):
         # Neither Pace.md describes its folders as an "empty template": that wording is wrong once an owner's folders fill up.
         for root in (PACE_FOLDER, EXAMPLE):
             self.assertNotIn("empty template", (root / "Pace.md").read_text(encoding="utf-8").lower(), f"{root.name}/Pace.md")
-        # Owner add-ins sit in a top-level 3 My add-ins/ beside Product/; the older place is named only where help explains it.
+        # Owner add-ins sit in a top-level 3 My add-ins/ beside Product/; the older place is named only where help explains it
+        # and in the tools that still look there.
         for root in (PACE_FOLDER, EXAMPLE):
             self.assertIn("- `3 My add-ins/` - owner-made or customised add-ins", (root / "Pace.md").read_text(encoding="utf-8"))
             self.assertEqual((root / "3 My add-ins/.gitkeep").read_bytes(), b"")
             self.assertFalse((root / "Pace").exists())
             mentions = sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
                               if p.is_file() and b"Pace/Add-ins" in p.read_bytes())
-            self.assertEqual(mentions, ["Product/Help/add-ins.md", "Product/Help/updates.md", "Product/Tools/pace_update.py"])
+            self.assertEqual(mentions, ["Product/Help/add-ins.md", "Product/Help/updates.md", "Product/Tools/pace_theme.py",
+                                        "Product/Tools/pace_update.py"])
 
         # The invented copy has a live index line and one shared repo home with an explicit link.
         example_index = (EXAMPLE / "Pace.md").read_text(encoding="utf-8")

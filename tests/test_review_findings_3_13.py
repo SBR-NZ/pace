@@ -196,7 +196,7 @@ class ConnectionStepTests(unittest.TestCase):
         text = read(GETTING_STARTED / "ADD-IN.md")
         self.assertIn("Read `Pace.md` fresh before each change to it, never from earlier in the chat, make only the change "
                       "the owner agreed, and read it back", section(text, "What it needs"))
-        add_ins = step(section(text, "Steps"), 5)
+        add_ins = step(section(text, "Steps"), 6)  # 5 from 3.13.0; 6 since 3.18.0 asks about client data first
         self.assertIn("read `Pace.md` back: an add-in is on only once `Pace.md` shows its line", add_ins)
 
     def test_the_claude_line_and_updates_help_agree(self):
@@ -256,10 +256,10 @@ class GettingStartedTests(unittest.TestCase):
         zone = step(steps, 3)
         self.assertNotIn("or take it from the host's clock and check it with them", zone)
         self.assertIn("Do not take it from the host's clock alone, which for a cloud assistant is usually UTC.", zone)
-        assistants = step(steps, 6)
+        assistants = step(steps, 7)  # 6 and 7 until 3.18.0 added the client-data step before them
         self.assertNotIn("adds its own part when the owner next uses it", assistants)
         self.assertIn("the owner can ask it to add its own part, which it writes only on their yes", assistants)
-        review = step(steps, 7)
+        review = step(steps, 8)
         for phrase in ("Only if Weekly review is switched on", "can open this Pace folder when it goes off",
                        "copies no names, figures or other private details"):
             self.assertIn(phrase, review)

@@ -91,8 +91,8 @@ class GettingStartedTests(unittest.TestCase):
             text = (root / "Pace.md").read_text(encoding="utf-8")
             index = text[text.index("## Add-in index"):text.index("## The owner's name")]
             self.assertIn("When the owner asks to set up Pace, offer Getting started.", index)
-        self.assertIn("the Getting started add-in takes you through your name, time zone, first projects, add-ins and "
-                      "assistants", (ROOT / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("the Getting started add-in takes you through your name, time zone, first projects, how client data is "
+                      "kept, add-ins and assistants", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertIn("ask your assistant to set up Pace with the Getting started", (ROOT / "get-pace.py").read_text(encoding="utf-8"))
         # It ships off, like every add-in: the shipped index still has none switched on.
         index = (PACE_FOLDER / "Pace.md").read_text(encoding="utf-8").split("## Add-in index")[1].split("## The owner's name")[0]

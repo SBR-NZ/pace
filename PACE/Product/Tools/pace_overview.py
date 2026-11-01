@@ -29,6 +29,9 @@ HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("pace_record", HERE / "pace_record.py")
 pr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pr)
+_spec = importlib.util.spec_from_file_location("pace_theme", HERE / "pace_theme.py")
+pt = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pt)
 
 TEMPLATE = Path("Product") / "Pace add-ins" / "Project overview" / "overview-template.html"
 VIEWS_DIR = "2 Views"
@@ -1542,6 +1545,13 @@ def _run(args) -> tuple:
                           "shipped template and carry over its styles.")
 
     folder.number_column = number_column(parts["style"])
+    theme = pt.load(pace)
+    if theme["used"]:
+        parts["style"] += "\n" + theme["css"]
+        parts["wordmark"] = theme["mark"]
+    look = f"{theme['name']}'s look" if theme["name"] else "the brand kit's look"
+    theme_note = f" The page uses {look}, from {theme['source']}." if theme["used"] else ""
+    theme_note += "".join(f" {note}" for note in theme["notes"])
     if args.project:
         kind = "one project"
         view = one_project_view(folder, args.project)
@@ -1575,17 +1585,20 @@ def _run(args) -> tuple:
                "could_not_read": could_not_read, "complete": not folder.problems, "housekeeping": folder.notes,
                "time_zone": folder.zone_name, "owner_names": sorted(folder.owner_names),
                "folders_without_id": folder.unlabelled, "numbers": view["numbers"]}
+    if theme["kits"] or theme["notes"]:
+        summary["brand_kit"] = {"used": theme["used"], "name": theme["name"], "from": theme["source"], "kept": theme["kept"],
+                                "notes": theme["notes"]}
     glance = (f"{counts['open']} open: {counts['overdue']} overdue, {counts['due_today']} due today, "
               f"{counts['due_next_7_days']} due in the next {SOON_DAYS} days, {counts['waiting_on_you']} waiting on you, "
               f"{counts['waiting_on_others']} waiting on others and {counts['recorded_two_ways']} recorded two ways.")
     partial = " Partial: something could not be read; see could_not_read." if folder.problems else ""
     if not args.save:
         return pr.result("made", f"Overview made, not saved (no --save).{partial} As at {summary['as_at']}. {glance}{notes}"
-                         f"{style_note}", True, page=None, **summary)
+                         f"{style_note}{theme_note}", True, page=None, **summary)
     name = f"{folder.today.isoformat()}-project-overview{suffix}"
     status, path, said = save_page(folder, name, page)
-    return pr.result(status, f"{said}{partial} As at {summary['as_at']}. {glance}{notes}{style_note}", status == "saved",
-                     page=pr.rel(pace, path) if path else None, **summary)
+    return pr.result(status, f"{said}{partial} As at {summary['as_at']}. {glance}{notes}{style_note}{theme_note}",
+                     status == "saved", page=pr.rel(pace, path) if path else None, **summary)
 
 
 def run(args) -> tuple:

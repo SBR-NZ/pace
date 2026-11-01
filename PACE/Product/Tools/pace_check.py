@@ -24,6 +24,7 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.dont_write_bytecode = True  # keep Product/ free of cache files
 
@@ -39,6 +40,7 @@ def _load(name: str):
 
 po = _load("pace_overview")
 pr = po.pr
+pt = po.pt
 pu = _load("pace_update")
 pf = _load("pace_folders")
 
@@ -46,7 +48,20 @@ LEVELS = ("problem", "warning", "note")
 OWNER_ADDINS = pu.OWNER_ADDINS
 SETUP_FILE = "Assistant setup.md"
 SETUP_AGE_DAYS = 90  # an assistant setup list checked longer ago than this may be out of date
-INDEX_LINE = re.compile(r"^- \*\*(?P<name>[^*]+)\*\* - (?P<purpose>[^`]+?) `(?P<path>[^`]+)`\s*$")
+INDEX_LINE = pt.INDEX_LINE
+# Markdown links: [words](target), [words](<target with spaces>), [words](target "title") and an image's ![words](...),
+# with words over two lines and one level of brackets in a target, such as Report (1).md; and [label]: target, the
+# target of a link by reference. What is never a link: code, an HTML comment, and an escaped \[.
+LINK = re.compile(r"(?<!\\)\[(?:[^\[\]\n]|\n(?![ \t]*\n))*\]\(\s*(?:<([^<>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))"
+                  r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)")
+REFERENCE = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<([^<>\n]+)>|(\S+))", re.M)
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+COMMENT = re.compile(r"<!--.*?-->", re.S)
+SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+LINK_DEPTH = 2  # folders inside an add-in's own folder looked in for links
+LINK_FILES = 100  # Markdown files looked at in one add-in
+LINK_FILE_BYTES = 1048576
 NO_ADDINS = "None switched on yet."
 LAST_CHECKED = re.compile(r"^\s*Last checked:\s*`?([^`\s]+)`?\s*$", re.I | re.M)
 REPO_ID = re.compile(r"^\s*(Home|Using) project id:\s*(\S+)\s*$", re.I | re.M)
@@ -721,6 +736,141 @@ def succeeds(*command: str) -> bool:
     return done.returncode == 0
 
 
+def addin_files(pace: Path, path: str) -> list:
+    """The files of a switched-on add-in to look for links in: its own file and, when it is an ADD-IN.md in a folder of
+    its own, the other Markdown files in that folder and the folders inside it. Nothing outside the Pace folder."""
+    parts = pt.inside(pace, path)
+    if parts is None:
+        return []
+    own = pace.joinpath(*parts)
+    try:
+        if not own.is_file():
+            return []
+    except OSError:
+        return []
+    roots = {pace.resolve()} | {(pace / root).resolve() for root in (*pt.OWN_ADDINS, "Product/Pace add-ins")}
+    if own.name.casefold() != "add-in.md" or own.parent.resolve() in roots:
+        return [own]
+    beside = []
+    for folder, dirs, names in os.walk(own.parent):
+        depth = len(Path(folder).relative_to(own.parent).parts)
+        dirs[:] = sorted(name for name in dirs if not name.startswith(".")) if depth < LINK_DEPTH else []
+        beside += sorted(Path(folder) / name for name in names if name.lower().endswith(".md"))
+        if len(beside) > LINK_FILES:
+            break
+    return [own] + [item for item in beside[:LINK_FILES] if item != own]
+
+
+def without_code(text: str) -> str:
+    """Markdown with its code blocks, code spans and HTML comments taken out, as links there are not links."""
+    text = COMMENT.sub("", text)
+    kept, fence = [], None
+    for line in text.split("\n"):
+        opened = FENCE.match(line)
+        if fence is None and opened:
+            fence = opened.group(1)
+            continue
+        if fence is not None:
+            if re.match(rf"^[ \t]*{re.escape(fence[0])}{{{len(fence)},}}\s*$", line):
+                fence = None
+            continue
+        kept.append(SPAN.sub("", line))
+    return "\n".join(kept)
+
+
+def link_targets(text: str) -> list:
+    """Every link's target, inline or by reference, as written."""
+    text = without_code(text)
+    targets = [(match.group(1) or match.group(2)).strip() for match in LINK.finditer(text)]
+    targets += [(match.group(1) or match.group(2)).strip() for match in REFERENCE.finditer(text)]
+    return targets
+
+
+def broken_links(pace: Path, file: Path) -> list:
+    """The targets of the file's links to files in the Pace folder that are not there. A web address, a link within a
+    page, a path from the top of a drive and a link that leaves the Pace folder are not checked."""
+    try:
+        if file.stat().st_size > LINK_FILE_BYTES:
+            return []
+        text = file.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return []
+    top = os.path.normcase(os.path.realpath(pace))
+    missing = []
+    for target in link_targets(text):
+        written = target.replace("\\", "/")
+        if not written or written.startswith(("#", "/")) or SCHEME.match(written):
+            continue
+        place = unquote(re.split(r"[#?]", written, maxsplit=1)[0])
+        if not place:
+            continue
+        full = os.path.normpath(os.path.join(file.parent, place))
+        try:
+            if os.path.commonpath([os.path.normcase(os.path.realpath(full)), top]) != top:
+                continue
+        except ValueError:  # on another drive
+            continue
+        if not os.path.exists(full) and target not in missing:
+            missing.append(target)
+    return missing
+
+
+def check_addin_links(pace: Path, found: Findings, text: str) -> None:
+    """Links inside switched-on add-ins that lead to no file, such as to a folder renamed or numbered since the add-in
+    was written."""
+    seen = set()
+    for line in index_lines(text):
+        match = INDEX_LINE.match(line)
+        if not match:
+            continue
+        files = addin_files(pace, match["path"])
+        key = os.path.normcase(os.path.realpath(files[0])) if files else None
+        if key is None or key in seen:
+            continue
+        seen.add(key)
+        broken, named = [], []
+        for file in files:
+            for target in broken_links(pace, file):
+                broken.append(f"{target} (in {pr.rel(pace, file)})")
+                named.append(pr.rel(pace, file))
+        if broken:
+            found.add("warning", "add-in-links", f"The {match['name'].strip()} add-in links to {plural(len(broken), 'file')} "
+                      f"that {'is' if len(broken) == 1 else 'are'} not there: {listed(broken)}.",
+                      "On the owner's yes, point each link at where the file is now: a folder renamed in 3.11.0 or "
+                      "numbered in 3.16.0 is the usual cause.", files=sorted(set(named)))
+
+
+BRAND_FIXES = {
+    "two": "Switch off all but one brand kit in Pace.md's add-in index.",
+    "file": "Correct brand-tokens.json as add-ins help shows under Brand kits, or switch the brand kit off. Until then "
+            "pages keep SBR's look.",
+    "place": "Keep a brand kit's brand-tokens.json beside its own ADD-IN.md, in a folder of its own in 3 My add-ins/, "
+             "as add-ins help describes under Brand kits.",
+    "colour": "Pages stay readable as they are. To have the brand's own colour there too, choose one with more contrast, "
+              "as add-ins help describes under Brand kits.",
+    "name": "Give the brand a plain name of up to 60 characters in brand-tokens.json, as add-ins help shows under Brand "
+            "kits.",
+    "font": "Name the font with letters, digits, spaces and hyphens only, such as Montserrat, or leave it out.",
+}
+
+
+def check_brand_kit(pace: Path, found: Findings) -> None:
+    """A brand kit add-in whose look cannot be used, in full or in part, for the pages Pace makes."""
+    theme = pt.load(pace)
+    if not theme["kits"] and not theme["notes"]:
+        return
+    fix = " ".join(BRAND_FIXES[kind] for kind in ("two", "file", "place", "colour", "name", "font")
+                   if kind in theme["problems"])
+    files = theme["kits"] or [note.split(" is beside ", 1)[0] for note in theme["notes"] if " is beside " in note]
+    if not theme["used"]:
+        found.add("warning", "brand-kit", " ".join(theme["notes"]), fix, files=files)
+        return
+    if theme["notes"]:
+        found.add("note", "brand-kit", " ".join(theme["notes"]), fix, files=files)
+    look = f"{theme['name']}'s look" if theme["name"] else "the brand kit's look"
+    found.checked.append(f"Brand kit: pages use {look}, from {theme['source']}.")
+
+
 def check_this_computer(pace: Path, found: Findings) -> None:
     """What this computer's Python and git can do for Pace, so anything missing is said before it is needed."""
     version = sys.version_info[:2]
@@ -1035,6 +1185,9 @@ def run(args) -> tuple:
         found.add("note", "new-folder", "This Pace folder looks new: it has no projects and no records yet.",
                   f"Ask the assistant to set up Pace with {GETTING_STARTED}." if GETTING_STARTED in switched_on(text) else
                   f"Switch on {GETTING_STARTED} and ask the assistant to set up Pace with it, as add-ins help describes.")
+    if text is not None:
+        check_addin_links(pace, found, text)
+    check_brand_kit(pace, found)
     check_repos(pace, found, projects)
     check_release(pace, found, args.latest)
     check_assistant_setup(pace, found, today)

@@ -24,7 +24,7 @@ These ship in `Product/Pace add-ins/`, each in its own folder, and are all off:
 
 | Add-in | What it is for |
 | --- | --- |
-| Getting started | Setting up a new Pace folder with its owner: their name, time zone, first projects, add-ins and assistants. |
+| Getting started | Setting up a new Pace folder with its owner: their name, time zone, first projects, how client data is kept, add-ins and assistants. |
 | Daily brief | What needs the owner today: decisions, overdue and upcoming work, and what is waiting on them. |
 | Project overview | Where one project, every project or one person's work stands, kept as a dated page in `2 Views/` with a short summary in chat; the owner can name its items by their numbers. |
 | Key numbers and changes | Reading agreed key numbers from handed-over files and comparing two versions. |
@@ -36,14 +36,14 @@ These ship in `Product/Pace add-ins/`, each in its own folder, and are all off:
 | Xero | Reading figures from Xero, only through the owner's own Xero connection when the host has one. |
 | Contracts | Setting down how one workbook or recurring job must work, and reading back what is built. |
 
-Project overview is the only add-in that makes a page. Its page template, `overview-template.html`, sits beside its `ADD-IN.md`. An assistant that can run Python makes the page with `Product/Tools/pace_overview.py`; any other assistant fills the template in by hand. The page is one self-contained HTML file in SBR's brand, with no script, link, image file, font or network use; its only drawing is the SBR wordmark, kept in the template. The other add-ins answer in chat with plain lists; the owner can ask for any answer to be kept as a dated view.
+Project overview is the only add-in that makes a page. Its page template, `overview-template.html`, sits beside its `ADD-IN.md`. An assistant that can run Python makes the page with `Product/Tools/pace_overview.py`; any other assistant fills the template in by hand. The page is one self-contained HTML file in SBR's brand, or in the owner's own from a brand kit (below), with no script, link, image file, font file or network use; its only drawing is the SBR wordmark, kept in the template, which a brand kit replaces with the brand's name. The other add-ins answer in chat with plain lists; the owner can ask for any answer to be kept as a dated view.
 
 ## Switching one on or off
 
 To switch an add-in on, add its line to the add-in index in `Pace.md`, below the "Your lines" mark, where updates never change it. To switch it off, delete the line. The assistant can make this edit when the owner asks in their own words, and shows the changed line. An assistant that cannot replace `Pace.md` (Copilot through its OneDrive connection, for example) says so and shows the owner the exact line to paste into the add-in index themselves; the add-in is on only once `Pace.md` shows that line. One that can replace it through a OneDrive connection follows [Assistants and dated views](hosts-and-views.md), under Through a OneDrive connection. When the first add-in is switched on, remove the placeholder line `None switched on yet.` from the index at the same time; when the last one is switched off, put it back. Here are the lines for the shipped add-ins, ready to copy:
 
 ```text
-- **Getting started** - Set up a new Pace folder with its owner: their name, time zone, first projects, add-ins and assistants. `Product/Pace add-ins/Getting started/ADD-IN.md`
+- **Getting started** - Set up a new Pace folder with its owner: their name, time zone, first projects, how client data is kept, add-ins and assistants. `Product/Pace add-ins/Getting started/ADD-IN.md`
 - **Daily brief** - Gather what needs the owner today: decisions, overdue and upcoming work, and what is waiting on them. `Product/Pace add-ins/Daily brief/ADD-IN.md`
 - **Project overview** - Show where one project, every project or one person's work stands, and act on items the owner names by their numbers on its page. `Product/Pace add-ins/Project overview/ADD-IN.md`
 - **Key numbers and changes** - Read agreed key numbers from handed-over files and compare two versions, like with like. `Product/Pace add-ins/Key numbers and changes/ADD-IN.md`
@@ -76,9 +76,28 @@ When the owner gives a lasting rule that fits only one kind of task, such as a w
 
 Create a folder in `3 My add-ins/` with an `ADD-IN.md` in the format below. Check its one-line purpose reads the way you want, then add its line to the index in `Pace.md` to switch it on.
 
+## Brand kits
+
+The pages Pace makes, such as the Project overview's, use SBR's look. For the owner's own brand instead, make an add-in of their own as a brand kit: a folder of its own in `3 My add-ins/` with an `ADD-IN.md` and, beside it, a `brand-tokens.json` like the one below, switched on in the index like any add-in. The overview tool uses it for each page it makes from then on. A page filled in by hand keeps SBR's look.
+
+Its `ADD-IN.md` follows the format below: its purpose, such as "Give the pages Pace makes the Kowhai Books brand.", when to use it, saying that the overview tool reads the `brand-tokens.json` beside it for each page, and one step, to change the brand by editing that file and then run the health check. Its index line is like any other: `` - **Kowhai Books brand kit** - Give the pages Pace makes the Kowhai Books brand. `3 My add-ins/Kowhai Books brand kit/ADD-IN.md` ``.
+
+```json
+{
+  "name": "Kowhai Books",
+  "colours": {"ink": "#1f2a44", "paper": "#fbfaf7", "rust": "#a4441c", "honey": "#f2d16b"},
+  "page": {"text": "ink", "background": "paper", "accent": "rust", "highlight": "honey", "font": "Montserrat"}
+}
+```
+
+- **name** is shown at the top of each page in place of SBR's wordmark, as plain text of up to 60 characters. "Pace by SBR" stays beside it and in the page's title.
+- **page** says which colour does what: `text` for words, `background` for the page and `accent` for what is late and for marked figures. `highlight`, behind work due today, is a pale shade of the accent when left out, and `font` is used only if given. Write each colour like `#1f2a44`, or by its name in `colours`. Words must be darker than the background. Name a font with letters, digits, spaces and hyphens; it is used where the computer opening the page has it, and Pace's own otherwise.
+- The tool works out the rest, such as panels, lines, and dark and printed pages, and checks each colour against what it is read on, for a contrast of at least 4.5:1. A colour too hard to read is replaced, by a pale shade of the accent, the background, Pace's own accent, the brand's text colour or plain text, and the tool's result and the health check say which. Text and background too close to read, light text on a dark background, or a file that cannot be read, keep SBR's look throughout.
+- Only one brand kit is used. With two switched on, pages keep SBR's look until one is switched off; the same kit switched on twice counts once. A `brand-tokens.json` beside a shipped add-in, or beside an add-in file loose in `3 My add-ins/`, is not used, and the health check says so. No logo is placed on pages.
+
 ## Add-ins in an older folder
 
-An older Pace folder keeps its own and customised add-ins in `Pace/Add-ins/My add-ins/` instead. They keep working there: their index lines still open them, and a Product update never changes, removes, moves or switches on anything in either place. Moving them to `3 My add-ins/` is optional. Do it only when the owner asks in their own words, after showing them what will change:
+An older Pace folder keeps its own and customised add-ins in `Pace/Add-ins/My add-ins/` instead. They keep working there: their index lines still open them, a brand kit among them is used as one in `3 My add-ins/` is, and a Product update never changes, removes, moves or switches on anything in either place. Moving them to `3 My add-ins/` is optional. Do it only when the owner asks in their own words, after showing them what will change:
 
 1. Move each add-in's whole folder from `Pace/Add-ins/My add-ins/` into `3 My add-ins/`, keeping its folder name.
 2. Fix the links in each moved `ADD-IN.md`: change `../../../../Product/Help/` to `../../Product/Help/` wherever it appears, and fix any other relative link that leaves the add-in's folder the same way.

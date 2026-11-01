@@ -2,6 +2,17 @@
 
 Versions use `MAJOR.MINOR.PATCH`. This file describes repository changes, not an installation receipt or an owner's approval.
 
+## 3.18.0 - Brand kits, client data at setup, and add-in links
+
+- **Pages can carry the owner's own brand.** The pages Pace makes, starting with the Project overview's, keep SBR's look unless the owner switches on a brand kit: an add-in of their own, in a folder of its own in `3 My add-ins/`, whose `brand-tokens.json` gives the brand's name and its text, background and accent colours, with a highlight colour and a font if wanted.
+  - The overview tool shows the brand's name in place of SBR's wordmark and works out the rest of the page's colours, for light, dark and printed pages, from those few. Without a highlight, a pale shade of the accent marks work due today.
+  - Each colour is checked against what it is read on. One too hard to read is replaced, and the tool's result says by what. A file that cannot be used, light text on a dark background, or two brand kits keep SBR's look, and nothing in a brand kit stops a page.
+  - The look comes from a new shared part of Product, `Product/Tools/pace_theme.py`, so later pages can use it too. A page filled in by hand keeps SBR's look.
+- **Getting started asks about client data.** It asks whether the owner's work involves clients' or other people's personal details and, if it does, proposes a standing instruction that keeps such data in files and out of chat as far as the task allows, added only on the owner's yes. Pace's own records and pages name people as before.
+- **The health check finds links that lead nowhere inside add-ins**, inline or by reference, in an add-in's own file and the Markdown files in its folder, such as a personal add-in still pointing to a project folder by its name before it was numbered. It also says when a brand kit's look cannot be used, in full or in part, and why.
+- Help: add-ins (Brand kits), the health check, assistants and dated views, the Project overview and Getting started add-ins, the README and `docs/layout.md` say so.
+- Tests cover a brand kit's look on the page, every colour against what it is read on in light, dark and print across many invented brands, files that cannot be used, two brand kits, the client-data step, links inside add-ins, and each finding of the release's independent review.
+
 ## 3.17.1 - Fixes from a second review of 3.17.0
 
 - **Letters piped into the record tool are kept.** `create --spec -` read its input in the computer's own code page, which is cp1252 on most Windows computers, so a spec piped in as UTF-8, such as from a Git Bash heredoc, had letters such as ē and ī saved as others ("Rēwi" as "RÄ“wi") while the tool said it was saved and read back, and one with ā or ō stopped on an error. The input is now read as UTF-8 whatever the code page, and `--body-file -` reads a record's text from it the same way.
