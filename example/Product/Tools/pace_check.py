@@ -1054,18 +1054,21 @@ def run(args) -> tuple:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="pace_check.py", description=__doc__.split("\n\n")[0])
+    parser = pr.Parser(prog="pace_check.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--pace", help="the Pace folder (found by itself when this file is in its Product/Tools/)")
     parser.add_argument("--latest", action="store_true", help="also ask the release repository, with git, which release is newest")
     return parser
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
+    args, refused = pr.read_command_line(build_parser(), argv)
+    if refused:
+        pr.print_result(refused)
+        return 2
     try:
         out, code = run(args)
     except OSError as error:

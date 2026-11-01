@@ -16,7 +16,7 @@ When the owner asks for a daily brief, a morning catch-up or "what needs me toda
 ## Steps
 
 1. Say the date and time zone the brief is "as at".
-2. Search the record for open dated work, decisions waiting on the owner, work others are waiting on the owner for, and anything recorded two different ways. Follow [Records and source evidence](../../Help/records.md) for how to search and how to say what the search covered.
+2. Search the record for open dated work, decisions waiting on the owner, work others are waiting on the owner for, and anything recorded two different ways. **If you can run Python**, start from the overview tool's review list, following "The overview tool" in [Assistants and dated views](../../Help/hosts-and-views.md): it follows every item to where it stands now. For any other search, have the record tool's `find` list current accounts only, as [Records and source evidence](../../Help/records.md) shows, so each item is listed once, as it stands now. Follow [Records and source evidence](../../Help/records.md) for how to search and how to say what the search covered.
 3. Sort what you found into these sections, leaving out any that are empty:
    - **Your decisions**: matters waiting on the owner's answer, unsettled ones first.
    - **Overdue**: oldest due date first, with the next step when one is recorded.

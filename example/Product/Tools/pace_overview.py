@@ -1608,7 +1608,7 @@ def run(args) -> tuple:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="pace_overview.py", description=__doc__.split("\n\n")[0])
+    parser = pr.Parser(prog="pace_overview.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--pace", help="the Pace folder (found by itself when this file is in its Product/Tools/)")
     view = parser.add_mutually_exclusive_group()
     view.add_argument("--project", help="one project, by its id, with the projects inside it")
@@ -1623,11 +1623,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
+    args, refused = pr.read_command_line(build_parser(), argv)
+    if refused:
+        pr.print_result(refused)
+        return 2
     pr.KEPT_TEMP_FILES.clear()
     out, code = run(args)
     if pr.KEPT_TEMP_FILES:

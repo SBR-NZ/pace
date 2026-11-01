@@ -10,7 +10,8 @@ Product/Help/confirmations.md.
 
 Every command prints one JSON object. "status" is the honest outcome and
 "message" says it in plain words. Exit code 0 means the command did what it
-was asked and the result is confirmed; 1 means anything else.
+was asked and the result is confirmed; 2 means the command line could not be
+read, and nothing was done; 1 means anything else.
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ REQUEST_START = re.compile(rf"^(\d{{8}}T\d{{6}}Z)--({ID})--([a-z0-9]{{6}})")
 KEY_LINE = re.compile(r"^([a-z][a-z0-9-]*):(.*)$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_ZONE_LINE = re.compile(r"^\s*(?:[-*]\s+)?time zone:(.*)$", re.I)
+TIME_ZONE_PART = "time-zone"  # the id of Pace.md's part Time zone, from its heading, where its Time zone line goes
+ZONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$")  # written as a time zone's name is: Pacific/Auckland
 OWNER_LINE = re.compile(r"^owner\s*:\s*(.*)$", re.I)  # one line of the part The owner's name, once tidied
 OWNER_PART = "the-owner-s-name"  # that part's id, from its heading, whichever apostrophe it is written with
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -112,6 +115,28 @@ class PartialPlacement(OSError):
 
 class NoPaceFolder(Exception):
     """No Pace folder was given or found."""
+
+
+class CommandLineError(Exception):
+    """A command line that could not be read; the message says why."""
+
+
+class Parser(argparse.ArgumentParser):
+    """An argument parser that reports a command line it cannot read as one JSON result, as Pace's tools report every
+    other outcome, rather than as usage text; each tool's main() reads its command line with read_command_line."""
+
+    def error(self, message):
+        raise CommandLineError(f"{self.prog}: {message}")
+
+
+def read_command_line(parser: argparse.ArgumentParser, argv) -> tuple:
+    """(args, None), or (None, a not-run result) when the command line could not be read, before anything was read or
+    changed. A tool prints that result and returns 2."""
+    try:
+        return parser.parse_args(argv), None
+    except CommandLineError as error:
+        return None, {"status": "not-run", "message": f"Not run: the command line could not be read ({error}). Nothing "
+                      "was read or changed; run it with --help to see its options."}
 
 
 # ---------------------------------------------------------------- basics
@@ -505,7 +530,7 @@ def owner_time_zone(pace: Path) -> tuple:
         return None, None
     except (OSError, UnicodeDecodeError) as error:
         raise ValueError(f"Pace.md could not be read to find it ({error})") from None
-    names = sorted({match.group(1).strip().strip("`").strip() for match in map(TIME_ZONE_LINE.match, text.splitlines()) if match})
+    names = time_zone_names(text)
     if not names:
         return None, None
     if len(names) > 1:
@@ -519,6 +544,23 @@ def owner_time_zone(pace: Path) -> tuple:
     except (KeyError, ValueError, OSError):
         raise ValueError(f"Pace.md names {name!r}, which this computer does not know as a time zone; use a name such as "
                          "Pacific/Auckland, and on Windows install Python's tzdata package") from None
+
+
+def time_zone_names(text: str) -> list:
+    """The time zones the Time zone lines of Pace.md name, without repeats.
+
+    The lines in its part called Time zone, where Pace.md says to add one, are read as they are. A line anywhere else
+    that starts "Time zone:", such as a standing instruction about the time to use in emails, is read only when that part
+    names none and it is written as a time zone's name is, as a line added before that part was there would be."""
+    inside, part, elsewhere = False, set(), set()
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = re.sub(r"[^a-z0-9]+", "-", line[3:].lower()).strip("-") == TIME_ZONE_PART
+            continue
+        match = TIME_ZONE_LINE.match(line)
+        if match:
+            (part if inside else elsewhere).add(match.group(1).strip().strip("`").strip())
+    return sorted(part) if part else sorted(name for name in elsewhere if ZONE_NAME.match(name))
 
 
 def owner_line_name(line: str) -> str:
@@ -1010,10 +1052,31 @@ def result(status: str, message: str, ok: bool, **extra) -> tuple:
     return out, (0 if ok else 1)
 
 
+def input_text(pace: Path, given: str, what: str) -> str:
+    """The text of a file named on the command line, or of the input with "-", as UTF-8, with or without the mark some
+    Windows programs put at its start, as PowerShell does when it pipes text or saves a file. The bytes themselves are
+    read, so this computer's own code page, such as Windows' cp1252, can never turn a letter like ē into others. A
+    relative path starts from the Pace folder, as for every file the tools are given."""
+    if given == "-":
+        stream = getattr(sys.stdin, "buffer", None)
+        data = stream.read() if stream is not None else sys.stdin.read().encode("utf-8")
+    else:
+        path = given_file(pace, given)
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            relative = "" if Path(given).expanduser().is_absolute() else " (a relative path starts from the Pace folder)"
+            raise ValueError(f"{what} was not found at {path}{relative}") from None
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError(f"{what} is not UTF-8 text; save it as UTF-8 and give it again") from None
+
+
 def fields_from_args(args) -> tuple:
     spec = {}
     if args.spec:
-        raw = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
+        raw = input_text(args.pace_path, args.spec, "the spec")
         spec = json.loads(raw)
         if not isinstance(spec, dict):
             raise ValueError("the spec must be a JSON object")
@@ -1046,7 +1109,7 @@ def fields_from_args(args) -> tuple:
     if args.body is not None:
         body = args.body
     if args.body_file:
-        body = Path(args.body_file).read_text(encoding="utf-8")
+        body = input_text(args.pace_path, args.body_file, "the body file")
     fields: dict = {}
     for key, value in list(merged.items()) + list(extra.items()):
         if not re.match(r"^[a-z][a-z0-9-]*$", str(key)):
@@ -1104,18 +1167,16 @@ def find_duplicates(record_dir: Path, fields: dict, body: str, request: str) -> 
     return sorted(found)
 
 
-def corrections_of(record_dir: Path, request: str, project: str, all_projects=False, window=True):
-    """Scan records in the project made from a day before `request` on, or every one of them with window=False.
-    Returns (map corrects->list, opened, issues)."""
+def corrections_of(record_dir: Path, project: str, all_projects=False):
+    """Scan every record in the project, or in Record/ with all_projects, whenever it was made: a computer with a wrong
+    clock can give a correction a request id earlier than the record it corrects, and any file that cannot be read
+    could be one. Returns (map corrects->list, opened, issues)."""
     names, copies, issues = scan_record_names(record_dir)
-    start = request_time(request) - dt.timedelta(days=1) if window else dt.datetime.min.replace(tzinfo=UTC)
     by_predecessor: dict = {}
     opened = 0
     for stem, name in sorted(names.items()):
         match = REQUEST.match(stem)
         if not all_projects and match.group(2) != project:
-            continue
-        if request_time(stem) < start:
             continue
         item = load(record_dir, name)
         opened += 1
@@ -1236,7 +1297,7 @@ def save_record(pace: Path, args, fields: dict, body: str) -> tuple:
             return result("not-saved", f"Not saved: {corrects} belongs to project {one(before['fields'], 'project')}; a correction stays in the same project.", False, request=request)
         # Every record in the project, so a correction whose request id is earlier than this one, as a computer with
         # a wrong clock can make, is still found.
-        later, _, _ = corrections_of(record_dir, corrects, project, window=False)
+        later, _, _ = corrections_of(record_dir, project)
         if later.get(corrects):
             newer = sorted(later[corrects])
             if len(newer) > 1:
@@ -1373,10 +1434,32 @@ def cmd_find(args) -> tuple:
     if args.cursor:
         candidates = [stem for stem in candidates if stem < args.cursor]
     found, opened, stopped_at = [], 0, None
-    corrected_by: dict = {}
     content_issues = []
     keys: dict = {}
     separate: dict = {}
+    indexes: dict = {}  # each project of a record found, read whole once, to follow its items to where they stand now
+    story_copies: set = set()  # second copies of a record in the story of one found, wherever they fall
+
+    def standing(stem: str) -> dict:
+        """Where a record stands in its item's story, from every record in its project: what corrects it, whether it is
+        a current account, and if not, which are; an item whose corrections loop cannot be settled here."""
+        project = REQUEST.match(stem).group(2)
+        if project not in indexes:
+            indexes[project] = project_index(record_dir, project, names, copies, issues)
+        story = story_in(indexes[project], stem)
+        story_copies.update(copy for copy in copies if f"{RECORD_DIR}/{copy[1]}" in story["unreliable"])
+        out = {}
+        if indexes[project]["later"].get(stem):
+            out["corrected_by"] = sorted(indexes[project]["later"][stem])
+        if story["loop"]:
+            return dict(out, current=None, unsettled=True)
+        out["current"] = stem in story["current"]
+        if story["current"] != [stem]:
+            out["current_accounts"] = story["current"]  # two or more: recorded two ways; none: withdrawn
+        if not story["current"]:
+            out["withdrawn"] = True
+        return out
+
     for index, stem in enumerate(candidates):
         if len(found) >= args.limit or opened >= args.max_open:
             stopped_at = candidates[index - 1] if index else None
@@ -1392,18 +1475,23 @@ def cmd_find(args) -> tuple:
             continue
         if item["state"] == "invalid":
             content_issues.append(problem_issue(item))
-        corrects = one(item["fields"], "corrects")
-        if corrects:
-            corrected_by.setdefault(corrects, []).append(stem)
         key = content_key(item["fields"], item["body"], keep_identity=False)
         keys.setdefault(key, []).append(stem)
         separate[stem] = set(" ".join(item["fields"].get("separate-from", [])).split())
         if content_filter(item, args):
-            found.append(summary(item, args.full))
-    for record in found:
-        later = corrected_by.get(record["request"])
-        if later:
-            record["corrected_by_seen"] = sorted(later)
+            where = standing(stem)
+            if args.current and where["current"] is False:
+                continue  # corrected or withdrawn: its current account is listed in its place, wherever it falls
+            found.append(dict(summary(item, args.full), **where))
+    # A record of a project read for where its items stand, which could not be read, could be a correction of one found.
+    named = {issue.get("file") for issue in content_issues}
+    for project, read in sorted(indexes.items()):
+        for name in read["unreadable"]:
+            if name not in named:
+                content_issues.append({"type": "unsettled", "file": name, "project": project,
+                                       "message": (f"{RECORD_DIR}/{name} could not be read, so it could be a correction of a "
+                                                   f"record of project {project} found here; where those records stand "
+                                                   "is not settled until it is put right.")})
     for stems in keys.values():
         stems = sorted(stems)
         # A pair the owner said is separate (separate-from in either record) is not flagged again.
@@ -1414,10 +1502,11 @@ def cmd_find(args) -> tuple:
             content_issues.append({"type": "possible-duplicate", "requests": close,
                                    "message": f"These records say the same thing within a week: {', '.join(close)}. Ask the owner which to keep."})
     for request_id, name in copies:
-        if name_filter(request_id, args):
+        if name_filter(request_id, args) or (request_id, name) in story_copies:
             content_issues.append(copy_issue(request_id, name))
     next_cursor = stopped_at
-    problems = [i for i in content_issues if i["type"] in ("damaged", "unreadable", "vanished", "newer-format", "conflict-copy")]
+    problems = [i for i in content_issues
+                if i["type"] in ("damaged", "unreadable", "vanished", "newer-format", "conflict-copy", "unsettled")]
     problems += unread_parts(issues, args.project)  # anything in Record/ that was not read may hide a match
     scope = describe_scope(args)
     if next_cursor:
@@ -1433,7 +1522,8 @@ def cmd_find(args) -> tuple:
         coverage += (f" Dates are compared in {zone_name} time, from Pace.md." if zone_name else
                      " Dates are each record's own written date, because Pace.md names no time zone.")
     if found:
-        coverage += " Corrections are shown only where seen in this read; use history for one record's full story."
+        coverage += (" Each record says whether it is its item's current account, from every record in its project"
+                     + ("; only current accounts are listed." if args.current else "."))
     status = "partial" if next_cursor else ("found" if found else "none-found")
     message = f"{len(found)} record(s) on this page. {coverage}"
     return result(status, message, True, records=found, next_cursor=next_cursor, time_zone=zone_name,
@@ -1492,13 +1582,10 @@ def cmd_history(args) -> tuple:
             break
         records[before] = item
         root, cursor = before, item
-    # Later versions: scan the project from the earliest version on.
-    later, opened, scan_issues = corrections_of(record_dir, root, project, all_projects=args.all_projects)
+    # Later versions: every record in the project, so one whose request id is earlier than the record it corrects, as a
+    # computer with a wrong clock can make, still counts, and any file there that cannot be read leaves this incomplete.
+    later, opened, scan_issues = corrections_of(record_dir, project, all_projects=args.all_projects)
     issues.extend(scan_issues)
-    # Corrections are followed through every record in the project, so one whose request id is earlier than the
-    # record it corrects, as a computer with a wrong clock can make, still counts; which files make the history
-    # incomplete is judged as before.
-    later, _, _ = corrections_of(record_dir, root, project, all_projects=args.all_projects, window=False)
     queue = [root]
     tree: dict = {}
     while queue:
@@ -1533,8 +1620,8 @@ def cmd_history(args) -> tuple:
     versions = [summary(records[node], args.full) for node in sorted(records)]
     issues.extend(unknown_project_issues(pace, versions[:1]))
     scope = "every project" if args.all_projects else f"project {project}"
-    coverage = (f"Looked for corrections among {opened} record files in {scope} made from a day before "
-                f"{root} on, as visible here. A correction not yet on this computer would not be seen.")
+    coverage = (f"Looked for corrections in every record file in {scope}, whenever it was made ({opened} opened), as "
+                "visible here. A correction not yet on this computer would not be seen.")
     # A file that could not be relied on might itself be a correction, so nothing is settled.
     unreliable = [i for i in issues if i["type"] in ("damaged", "unreadable", "newer-format", "conflict-copy", "loop")]
     unreliable += [i for i in unread_parts(issues, None if args.all_projects else project) if i not in unreliable]
@@ -1564,14 +1651,14 @@ ACTION_CHANGE_FIELDS = (("state", "state"), ("due", "due"), ("owed-by", "owed_by
 FROM_THE_UPDATE = ("format", "request", "created", "from", "who", "words", "by", "captured", "corrects")
 
 
-def item_story(record_dir: Path, request: str, project: str) -> dict:
-    """The story of the item a record belongs to, read from every record in its project.
+def project_index(record_dir: Path, project: str, names: dict, copies: list, issues: list) -> dict:
+    """Every record of one project, read once, so the story of any item in it can be followed (see story_in).
 
-    Returns its records ("members"), the accounts that stand now ("current"), whether its corrections loop, and the
-    files that could belong to it but cannot be relied on: a second copy of one of its records, or a record in the
-    project that cannot be read. A missing earlier record hides no later account, so it stops nothing here."""
-    names, copies, issues = scan_record_names(record_dir)
-    fields_of, unreliable = {}, []
+    names, copies and issues are a listing of Record/ by scan_record_names. Holds the fields of each record that could be
+    read, which records name each one in corrects ("later"), the records in the project that could not be read
+    ("unreadable", by their names inside Record/), and every file that could belong to any of its items but cannot be
+    relied on ("unreliable"): those records, and anything in Record/ that was not read and could be one of its records."""
+    fields_of, unreadable, unreliable = {}, [], []
     for issue in unread_parts(issues, project):  # a folder or file that was not read could hold part of the story
         unreliable.append(f"{RECORD_DIR}/{issue['file']}" + ("/" if issue["type"] == "unexpected-folder" else ""))
     for stem, name in sorted(names.items()):
@@ -1581,23 +1668,48 @@ def item_story(record_dir: Path, request: str, project: str) -> dict:
         if item["state"] in ("readable", "invalid"):
             fields_of[stem] = item["fields"]
         elif item["state"] != "missing":
+            unreadable.append(name)
             unreliable.append(f"{RECORD_DIR}/{name}")
+    later: dict = {}
+    for stem, fields in fields_of.items():
+        if one(fields, "corrects"):
+            later.setdefault(one(fields, "corrects"), []).append(stem)
+    return {"fields": fields_of, "later": later, "unreadable": unreadable, "unreliable": unreliable, "copies": copies,
+            "roots": {}, "items": None}
+
+
+def story_in(index: dict, request: str) -> dict:
+    """The story of the item a record belongs to, from its project's index (project_index).
+
+    Returns its records ("members"), the accounts that stand now ("current"), whether its corrections loop, and the
+    files that could belong to it but cannot be relied on: a second copy of one of its records, or a record in the
+    project that cannot be read. A missing earlier record hides no later account, so it stops nothing here."""
+    fields_of, roots = index["fields"], index["roots"]
 
     def root_of(stem: str) -> tuple:
-        path, node = [stem], stem
-        while True:
-            earlier = one(fields_of.get(node, {}), "corrects")
-            if not earlier:
-                return node, False
-            if earlier in path:
-                return min(path[path.index(earlier):]), True
-            if earlier not in fields_of:
-                return earlier, False
-            path.append(earlier)
-            node = earlier
+        if stem not in roots:
+            path, node = [stem], stem
+            while True:
+                earlier = one(fields_of.get(node, {}), "corrects")
+                if not earlier:
+                    roots[stem] = (node, False)
+                elif earlier in path:
+                    roots[stem] = (min(path[path.index(earlier):]), True)
+                elif earlier not in fields_of:
+                    roots[stem] = (earlier, False)
+                else:
+                    path.append(earlier)
+                    node = earlier
+                    continue
+                break
+        return roots[stem]
 
+    if index["items"] is None:  # each item's records, by the record its story starts from, worked out once
+        index["items"] = {}
+        for stem in fields_of:
+            index["items"].setdefault(root_of(stem)[0], set()).add(stem)
     root, _ = root_of(request)
-    members = {stem for stem in fields_of if root_of(stem)[0] == root}
+    members = set(index["items"].get(root, ()))
     looped = any(root_of(stem)[1] for stem in members)
     later: dict = {}
     for stem in members:
@@ -1605,8 +1717,15 @@ def item_story(record_dir: Path, request: str, project: str) -> dict:
         if earlier:
             later.setdefault(earlier, []).append(stem)
     current = sorted(stem for stem in members if not later.get(stem) and one(fields_of[stem], "kind") != "withdrawal")
-    unreliable += [f"{RECORD_DIR}/{name}" for copied, name in copies if copied in members or copied == root]
+    unreliable = index["unreliable"] + [f"{RECORD_DIR}/{name}" for copied, name in index["copies"]
+                                        if copied in members or copied == root]
     return {"members": members, "current": current, "loop": looped, "unreliable": sorted(unreliable)}
+
+
+def item_story(record_dir: Path, request: str, project: str) -> dict:
+    """The story of the item a record belongs to, read from every record in its project, as story_in describes."""
+    names, copies, issues = scan_record_names(record_dir)
+    return story_in(project_index(record_dir, project, names, copies, issues), request)
 
 
 def action_changes(fields: dict, args) -> tuple:
@@ -1634,7 +1753,8 @@ def action_changes(fields: dict, args) -> tuple:
 
 
 def cmd_update_action(args) -> tuple:
-    """Save a correction of an action's current account that changes its state, due day, who owes it or who it is for.
+    """Save a correction of an action's current account that changes its state, due day, who owes it, who it is for or
+    its text: a note of the owner's own, such as the next step, or the whole text given again.
 
     Everything else is carried over from the current account: its project, subjects, sources, every other header line
     and its text, with the change added in plain words. Who said it and when come from this update, and a project's
@@ -1670,9 +1790,18 @@ def cmd_update_action(args) -> tuple:
         return result("not-saved", f"Not saved: due must be a real date like 2026-11-05, or none, not {args.due!r}.",
                       False, request=args.request)
     values, sentences = action_changes(old, args)
-    if not sentences:
-        return result("not-saved", "Not saved: nothing would change. Give a new --state, --due, --owed-by or --for.",
-                      False, request=args.request)
+    # A note of the owner's own, such as the next step, or new text in place of the old, is a change on its own too.
+    if args.body is not None:
+        body = tidy_body(args.body)
+        new_text = body != before["body"]
+    else:
+        note = tidy_body(args.note or "")
+        body = tidy_body("\n\n".join(part for part in (before["body"], " ".join(sentences), note) if part.strip()))
+        new_text = bool(note)
+    if not sentences and not new_text:
+        return result("not-saved", "Not saved: nothing would change. Give a new --state, --due, --owed-by or --for, or "
+                      "new text with --note or --body.", False, request=args.request)
+    changes = sentences or (["Text replaced."] if args.body is not None else ["Note added."])
     changed = {key for key, _ in ACTION_CHANGE_FIELDS}
     fields = {key: list(values) for key, values in old.items()
               if key not in FROM_THE_UPDATE and key not in changed and key not in PROJECT_FIELDS}
@@ -1692,10 +1821,6 @@ def cmd_update_action(args) -> tuple:
     for key, _ in ACTION_CHANGE_FIELDS:
         if values[key]:
             fields[key] = [values[key]]
-    if args.body is not None:
-        body = tidy_body(args.body)
-    else:
-        body = tidy_body("\n\n".join(part for part in (before["body"], " ".join(sentences), args.note or "") if part.strip()))
     try:
         saved_before = (record_dir / record_name(record_dir, args.request)).exists()
     except OSError as error:
@@ -1728,9 +1853,9 @@ def cmd_update_action(args) -> tuple:
     args.allow_unknown_project = True
     out, code = save_record(pace, args, fields, body)
     out["corrects"] = earlier
-    out["changes"] = sentences
+    out["changes"] = changes
     if out["status"] in ("saved", "already-saved"):
-        out["message"] += f" It corrects {earlier}: {' '.join(sentences)}"
+        out["message"] += f" It corrects {earlier}: {' '.join(changes)}"
     return out, code
 
 
@@ -1752,7 +1877,14 @@ def cmd_listing(args) -> tuple:
         files[name] = entry
     listing = {"format": "record-listing-1", "made": local_text(now_utc()), "files": files}
     if args.compare:
-        earlier = json.loads(Path(args.compare).read_text(encoding="utf-8"))
+        try:
+            earlier = json.loads(input_text(pace, args.compare, "the earlier listing"))
+        except json.JSONDecodeError:
+            earlier = None
+        except (ValueError, OSError) as error:
+            return result("not-read", f"Not compared: {error}.", False)
+        if not isinstance(earlier, dict) or not isinstance(earlier.get("files", {}), dict):
+            return result("not-read", "Not compared: the earlier file is not a listing this tool saved.", False)
         # Files are matched by their own name, so a record archived since the earlier listing is still the same file.
         before = {base_name(name): name for name in earlier.get("files") or {}}
         old = {base_name(name): entry for name, entry in (earlier.get("files") or {}).items()}
@@ -1787,7 +1919,7 @@ def cmd_listing(args) -> tuple:
         return result(status, message, status == "matches", missing=gone, changed=changed, new=new,
                       unchecked=unchecked, archived=archived, issues=issues + [copy_issue(r, n) for r, n in copies])
     if args.save:
-        target = Path(args.save).expanduser().resolve()
+        target = given_file(pace, args.save)
         if record_dir.resolve() in target.parents:
             return result("not-saved", "A listing is not a record; save it outside Record/.", False)
         data = (json.dumps(listing, indent=1, sort_keys=True) + "\n").encode("utf-8")
@@ -2161,7 +2293,10 @@ def confirmation_state(pace: Path, request: str, path: str | None = None) -> tup
     if any(r == request for r, _ in copies):
         return result("pending", "A competing copy exists for this record; compare it before relying on either.", False)
     fields = item["fields"]
-    later, _, issues = corrections_of(record_dir, request, one(fields, "project"))
+    # Corrections are looked for in every record of the project, so one whose request id is earlier than this one, as a
+    # computer with a wrong clock can make, still counts, and any file there that cannot be read could be one, as for
+    # history.
+    later, _, issues = corrections_of(record_dir, one(fields, "project"))
     # Damaged or unreadable files in the scanned project, or anything in Record/ not read, could hide a correction.
     if any(i.get("type") in ("damaged", "unreadable", "newer-format", "conflict-copy") for i in issues) or \
             unread_parts(issues, one(fields, "project")):
@@ -2210,7 +2345,7 @@ def approval_reference_state(pace: Path, request: str, linked: str) -> tuple:
     names, copies, _ = scan_record_names(pace / RECORD_DIR)
     if any(r == request for r, _ in copies):
         return result("pending", "The client reference has a competing copy.", False)
-    later, _, issues = corrections_of(pace / RECORD_DIR, request, one(fields, "project"))
+    later, _, issues = corrections_of(pace / RECORD_DIR, one(fields, "project"))  # as confirmation_state
     if later.get(request) or any(i.get("type") in ("damaged", "unreadable", "newer-format", "conflict-copy") for i in issues) \
             or unread_parts(issues, one(fields, "project")):
         return result("pending", "The client reference was corrected or its history cannot be checked.", False)
@@ -2459,7 +2594,7 @@ def cmd_projects(args) -> tuple:
 # ---------------------------------------------------------------- command line
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="pace_record.py", description=__doc__.split("\n\n")[0])
+    parser = Parser(prog="pace_record.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--pace", help="the Pace folder (default: PACE_FOLDER, or the folder this Product sits in)")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -2502,7 +2637,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(run=cmd_create)
 
     p = sub.add_parser("update-action", help="save a correction that marks an action done or cancelled, or changes its due "
-                       "day or who owes it, carrying over the rest of its current account")
+                       "day, who owes it or its text, carrying over the rest of its current account")
     p.add_argument("--request", required=True, help="a new request id in the action's project (reuse it for a retry)")
     p.add_argument("--corrects", required=True, help="the request id of the action's current account")
     p.add_argument("--state", choices=ACTION_STATES)
@@ -2516,7 +2651,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source-file", action="append", default=[], help="a source file; its place and fingerprint are recorded")
     p.add_argument("--by", required=True)
     p.add_argument("--captured", choices=CAPTURED)
-    p.add_argument("--note", help="a line to add below the change, in plain words")
+    p.add_argument("--note", help="a line to add below the change, in plain words, such as the next step; on its own, "
+                   "it is the change")
     p.add_argument("--body", help="the whole text instead of the carried-over text and the change")
     p.add_argument("--not-a-duplicate", action="store_true", help="the owner says this is a separate record")
     p.set_defaults(run=cmd_update_action, allow_unknown_project=True)
@@ -2578,6 +2714,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--max-open", type=int, default=200)
     p.add_argument("--cursor")
+    p.add_argument("--current", action="store_true",
+                   help="only records that are their item's current account, so each item is listed once, as it stands")
     p.add_argument("--full", action="store_true", help="include every field and the full text")
     p.set_defaults(run=cmd_find)
 
@@ -2630,14 +2768,17 @@ def report_kept_temp_files(out: dict, args) -> None:
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
-    if getattr(args, "limit", 1) < 1 or getattr(args, "max_open", 1) < 1:
-        print(json.dumps({"status": "not-read", "message": "--limit and --max-open must be at least 1."}))
-        return 1
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
+    args, refused = read_command_line(build_parser(), argv)
+    if refused:
+        print_result(refused)
+        return 2
+    if getattr(args, "limit", 1) < 1 or getattr(args, "max_open", 1) < 1:
+        print(json.dumps({"status": "not-read", "message": "--limit and --max-open must be at least 1."}))
+        return 1
     KEPT_TEMP_FILES.clear()
     try:
         out, code = args.run(args)

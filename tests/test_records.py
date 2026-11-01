@@ -668,7 +668,9 @@ class CorrectionTests(PaceFolder):
         self.assertEqual(refused["corrected_by"], [second])
         found, _ = self.run_tool("find", "--project", BUDGET)
         by_request = {r["request"]: r for r in found["records"]}
-        self.assertEqual(by_request[first]["corrected_by_seen"], [second])
+        # From 3.17.1, from every record in the project, not only those on the same page as corrected_by_seen was.
+        self.assertEqual((by_request[first]["corrected_by"], by_request[first]["current_accounts"]), ([second], [third]))
+        self.assertNotIn("corrected_by_seen", by_request[first])
 
     def test_withdrawal_leaves_nothing_current(self):
         first, _, _ = self.save(when=at(day=20))

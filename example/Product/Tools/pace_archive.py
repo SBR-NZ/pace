@@ -254,12 +254,14 @@ def apply(args) -> tuple:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="pace_archive.py", description=__doc__.split("\n\n")[0])
+    parser = pr.Parser(prog="pace_archive.py", description=__doc__.split("\n\n")[0])
+    # --pace works before or after the command, as it does for the record tool; after it, it stands over one before it.
+    parser.add_argument("--pace", help="the Pace folder (found by itself when this file is in its Product/Tools/)")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, run, text in (("preview", preview, "show what would move and why the rest stays; changes nothing"),
                             ("apply", apply, "move what the preview showed, on the owner's go-ahead")):
         command = sub.add_parser(name, help=text)
-        command.add_argument("--pace", help="the Pace folder (found by itself when this file is in its Product/Tools/)")
+        command.add_argument("--pace", default=argparse.SUPPRESS, help="the Pace folder, as before the command")
         command.add_argument("--as-at", help="the moment to judge 3 months from, with its offset; now when left out")
         command.set_defaults(run=run)
         if name == "apply":
@@ -270,11 +272,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
+    args, refused = pr.read_command_line(build_parser(), argv)
+    if refused:
+        pr.print_result(refused)
+        return 2
     try:
         out, code = args.run(args)
     except (Stop, po.Stop, pr.NoPaceFolder) as error:
