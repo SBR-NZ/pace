@@ -176,7 +176,8 @@ class ClientDataStepTests(unittest.TestCase):
         [line] = re.findall(r"^    - \*\*Client data stays in files\*\*.*$", step.group(1), re.M)
         self.assertIn("swapped for stable stand-ins such as PERSON-0412", line)
         self.assertIn("ask the owner first", line)
-        self.assertEqual(re.findall(r"^(\d+)\. ", text, re.M), [str(number) for number in range(1, 11)])
+        # 10 steps in 3.18.0; 11 since 3.19.0 offers a research brief before Backups.
+        self.assertEqual(re.findall(r"^(\d+)\. ", text, re.M), [str(number) for number in range(1, 12)])
 
 
 class AddinLinkTests(OverviewCase):

@@ -500,9 +500,33 @@ class Folder:
         due = pr.parse_date(self.field(stem, "due"))
         subjects = self.items[stem]["fields"].get("subject") or []
         return {"request": stem, "project": self.project_of(stem), "subject": subjects[0] if subjects else "Subject not recorded",
-                "text": plain(self.items[stem]["body"]), "due": due, "owed": self.field(stem, "owed-by"),
+                "text": plain(self.items[stem]["body"]), "start": pr.parse_date(self.field(stem, "start")), "due": due,
+                "owed": self.field(stem, "owed-by"),
                 "for": self.field(stem, "for"), "state": self.field(stem, "state"), "kind": self.field(stem, "kind"),
-                "from": self.field(stem, "from"), "who": self.field(stem, "who"), "day": self.day(stem)}
+                "from": self.field(stem, "from"), "who": self.field(stem, "who"), "day": self.day(stem),
+                **{key: self.field(stem, key) for key in pr.PRIORITY_FIELDS}}
+
+    def urgent_now(self, item: dict) -> bool:
+        """Urgent: the owner flagged it, or it is due within the next 7 days or late."""
+        return item.get("urgent") == "yes" or bool(item["due"] and item["due"] <= self.today + dt.timedelta(days=SOON_DAYS))
+
+    def box(self, item: dict):
+        """Its box in the important and urgent matrix: 1 important and urgent, 2 urgent and not important, 3 important
+        and not urgent, 4 neither; "unsorted" while important has never been set."""
+        if item.get("important") not in ("yes", "no"):
+            return "unsorted"
+        urgent = self.urgent_now(item)
+        if item["important"] == "yes":
+            return 1 if urgent else 3
+        return 2 if urgent else 4
+
+    def box_order(self, item: dict):
+        """Box 1 to 4, then not yet sorted; within each, by rank, then by due date, then oldest first."""
+        box = self.box(item)
+        rank = rank_number(item.get("rank"))
+        first = item.get("first") or item["request"]
+        return (5 if box == "unsorted" else box, rank is None, rank or 0, item["due"] is None, item["due"] or dt.date.max,
+                first, item["request"])
 
     def work(self, pids=None) -> dict:
         """Open work, recorded-two-ways items and recent records for these projects (all when None)."""
@@ -618,6 +642,11 @@ class Folder:
 # page, so every project's row shows, and each row opens to its own work. Nothing here adds a judgement the records do
 # not hold; how late, how soon and how long are worked out from the dates.
 
+def rank_number(text) -> int | None:
+    """A rank as a whole number, or None when it is not set or not a whole number from 1."""
+    return int(text) if text and re.fullmatch(r"[0-9]+", text) and int(text) >= 1 else None
+
+
 def plural(count: int, word: str, words: str = "") -> str:
     return f"{count} {word if count == 1 else (words or word + 's')}"
 
@@ -663,6 +692,8 @@ def meta_text(folder: Folder, item: dict) -> str:
     parts = [f"Owed by {person(folder, item['owed'])}" if item["owed"] else "No person named"]
     if item["for"]:
         parts.append(f"for {person(folder, item['for'])}")
+    if item.get("start"):
+        parts.append(f"starts {short_date(item['start'])}")
     parts.append(f"due {short_date(item['due'])}" if item["due"] else "no due date")
     parts.append(esc(item["state"] or "state not recorded"))
     return DOT.join(parts)
@@ -1285,22 +1316,47 @@ def by_person_view(folder: Folder) -> dict:
 # ---------------------------------------------------------------- the review list
 #
 # The Weekly review add-in goes through open work with the owner. The list is given in chat, never saved as a page:
-# work recorded two ways first, then overdue work, work due in the next 7 days, work someone else owes with no due
-# date, and the rest with no due date, oldest first. Work due later is counted, not listed. Items are numbered
-# from 1 across the whole list, so the owner can answer by number.
+# work recorded two ways first, then overdue work, work due in the next 7 days, work due later (or with no due date)
+# whose start date is in the next 7 days or has passed, work someone else owes with no due date, and the rest with no
+# due date, oldest first. Other work due later is counted, not listed. Items are numbered from 1 across the whole
+# list, so the owner can answer by number.
 
 REVIEW_GROUPS = (
     ("two-ways", "Recorded two ways: say which account stands"),
     ("overdue", "Overdue"),
     ("due-soon", f"Due today and in the next {SOON_DAYS} days"),
+    ("start-this-week", "Start this week"),
     ("waiting", "Waiting on others, with no due date"),
     ("no-due-date", "No due date"),
 )
+# With --by-box, every open item is listed by its box in the important and urgent matrix instead, after the work
+# recorded two ways: within each box by rank, then by due date, then oldest first.
+BOX_GROUPS = (
+    ("two-ways", "Recorded two ways: say which account stands"),
+    ("box-1", "1. Important and urgent"),
+    ("box-2", "2. Urgent, not important"),
+    ("box-3", "3. Important, not urgent"),
+    ("box-4", "4. Neither important nor urgent"),
+    ("unsorted", "Not yet sorted: important not set"),
+)
 
 
-def review_line(folder: Folder, number: int, item: dict) -> str:
-    """One item as plain text for the chat: its number, how late, soon or old it is, its subject, project and who owes it."""
-    if item["due"]:
+def start_words(folder: Folder, item: dict) -> str:
+    """When work starts and is due, for a line in Start this week, such as "start 20 Nov 2026 (in 4 days), due 15 Dec 2026"
+    or "start 13 Nov 2026 (3 days ago), no due date"."""
+    start, today = item["start"], folder.today
+    when = how_long_ago(start, today) if start < today else how_soon(start, today)
+    due = f"due {short_date(item['due'])}" if item["due"] else "no due date"
+    return f"start {short_date(start)} ({when}), {due}"
+
+
+def review_line(folder: Folder, number: int, item: dict, starting: bool = False, ranked: bool = False) -> str:
+    """One item as plain text for the chat: its number, how late, soon or old it is, its subject, project and who owes it.
+    An item in Start this week (`starting`) gives its start date and its due date instead, and in a list by box
+    (`ranked`) each item also gives its rank and objective."""
+    if starting:
+        when = start_words(folder, item)
+    elif item["due"]:
         when = how_soon(item["due"], folder.today)
         when = ("due " + when) if not when.endswith("late") else when
     else:
@@ -1320,22 +1376,34 @@ def review_line(folder: Folder, number: int, item: dict) -> str:
         parts.append(f"owed by {plain(item['owed'])}")
     elif not item["owed"]:
         parts.append("no person named")
+    if ranked and item.get("rank"):
+        parts.append(f"rank {item['rank']}")
+    if ranked and item.get("objective"):
+        parts.append(f"objective: {plain(item['objective'])}")
     return " - ".join(parts)
 
 
-def review_item(folder: Folder, number: int, item: dict) -> dict:
+def priority_keys(item: dict) -> dict:
+    """An item's important, objective, urgent and rank as the review list gives them: null when not set, rank a number."""
+    return {"important": item.get("important") or None, "objective": item.get("objective") or None,
+            "urgent": item.get("urgent") or None, "rank": rank_number(item.get("rank"))}
+
+
+def review_item(folder: Folder, number: int, item: dict, starting: bool = False, ranked: bool = False) -> dict:
     first = item.get("first") or item["request"]
     first_day = folder.day(first) if first in folder.items else None
-    return {"number": number, "line": review_line(folder, number, item), "request": item["request"],
+    return {"number": number, "line": review_line(folder, number, item, starting, ranked), "request": item["request"],
             "project": item["project"], "project_name": folder.label(item["project"]), "subject": item["subject"],
             "text": item["text"], "owed_by": item["owed"] or None, "for": item["for"] or None,
-            "state": item["state"] or None, "due": item["due"].isoformat() if item["due"] else None,
+            "state": item["state"] or None, "start": item["start"].isoformat() if item["start"] else None,
+            "due": item["due"].isoformat() if item["due"] else None,
             "when": how_soon(item["due"], folder.today) if item["due"] else None,
-            "first_recorded": first_day.isoformat() if first_day else None, "open_days": folder.age(item)}
+            "first_recorded": first_day.isoformat() if first_day else None, "open_days": folder.age(item),
+            **priority_keys(item), "box": folder.box(item)}
 
 
-def review_view(folder: Folder, pid: str | None) -> dict:
-    """The review list for every project, or for one project and the projects inside it."""
+def review_view(folder: Folder, pid: str | None, by_box: bool = False) -> dict:
+    """The review list for every project, or for one project and the projects inside it; by_box lists it by box."""
     if pid is not None and pid not in folder.projects:
         raise Stop(f"No project with id {pid!r} is in {pr.PROJECTS_DIR}/. List them with the record tool's projects command."
                    f"{pr.old_folder_names(folder.pace)}")
@@ -1343,19 +1411,28 @@ def review_view(folder: Folder, pid: str | None) -> dict:
     soon = folder.today + dt.timedelta(days=SOON_DAYS)
     sorted_items: dict = {key: [] for key, _ in REVIEW_GROUPS}
     later = []
-    for item in work["open"]:  # already in the overview's order: overdue first, then by due date, then oldest first
+    if by_box:
+        sorted_items = {key: [] for key, _ in BOX_GROUPS}
+        for item in sorted(work["open"], key=folder.box_order):
+            box = folder.box(item)
+            sorted_items["unsorted" if box == "unsorted" else f"box-{box}"].append(item)
+    for item in [] if by_box else work["open"]:  # in the overview's order: overdue first, then by due date, then oldest
         if item["due"] and item["due"] < folder.today:
             sorted_items["overdue"].append(item)
         elif item["due"] and item["due"] <= soon:
             sorted_items["due-soon"].append(item)
+        elif item["start"] and item["start"] <= soon:  # due later or not at all, but its work begins within the 7 days
+            sorted_items["start-this-week"].append(item)
         elif item["due"]:
             later.append(item)
         elif item["owed"] and not folder.is_owner(item["owed"]):
             sorted_items["waiting"].append(item)
         else:
             sorted_items["no-due-date"].append(item)
+    if not by_box:
+        sorted_items["start-this-week"].sort(key=lambda item: item["start"])  # the earliest start first; a tie keeps its order
     groups, number = [], 0
-    for key, title in REVIEW_GROUPS:
+    for key, title in BOX_GROUPS if by_box else REVIEW_GROUPS:
         entries = []
         if key == "two-ways":
             for accounts in work["two_ways"]:
@@ -1366,17 +1443,20 @@ def review_view(folder: Folder, pid: str | None) -> dict:
                                 "project_name": folder.label(first["project"]), "subject": first["subject"],
                                 "accounts": [{"request": account["request"], "kind": account["kind"],
                                               "state": account["state"] or None, "text": account["text"],
+                                              "start": account["start"].isoformat() if account["start"] else None,
                                               "due": account["due"].isoformat() if account["due"] else None,
                                               "owed_by": account["owed"] or None,
-                                              "recorded": account["day"].isoformat() if account["day"] else None}
+                                              "recorded": account["day"].isoformat() if account["day"] else None,
+                                              **priority_keys(account)}
                                              for account in accounts]})
         else:
             for item in sorted_items[key]:
                 number += 1
-                entries.append(review_item(folder, number, item))
+                entries.append(review_item(folder, number, item, starting=key == "start-this-week", ranked=by_box))
         if entries:
             groups.append({"group": key, "title": title, "items": entries})
-    counts = {key: len(next((group["items"] for group in groups if group["group"] == key), [])) for key, _ in REVIEW_GROUPS}
+    counts = {key: len(next((group["items"] for group in groups if group["group"] == key), []))
+              for key, _ in (BOX_GROUPS if by_box else REVIEW_GROUPS)}
     counts["due_later"] = len(later)
     return {"groups": groups, "counts": counts, "listed": number,
             "next_later": min(item["due"] for item in later).isoformat() if later else None}
@@ -1480,15 +1560,23 @@ def owner_note(given: list, named: list) -> str:
 
 
 def review_result(folder: Folder, args, notes: str) -> tuple:
-    review = review_view(folder, args.project)
+    review = review_view(folder, args.project, args.by_box)
     counts, searched_and_read = review["counts"], searched_lines(folder)
     later = counts["due_later"]
-    said = (f"{review['listed']} to go through: {counts['two-ways']} recorded two ways, {counts['overdue']} overdue, "
-            f"{counts['due-soon']} due today or in the next {SOON_DAYS} days, {counts['waiting']} waiting on others with "
-            f"no due date and {counts['no-due-date']} with no due date. "
-            + (f"{later} more {'is' if later == 1 else 'are'} due later, from {review['next_later']}, and not in the list. "
-               if later else "")
-            + "Nothing was saved or changed.")
+    if args.by_box:
+        said = (f"{review['listed']} to go through, by box: {counts['two-ways']} recorded two ways, {counts['box-1']} "
+                f"important and urgent, {counts['box-2']} urgent but not important, {counts['box-3']} important but not "
+                f"urgent, {counts['box-4']} neither, and {counts['unsorted']} not yet sorted. "
+                "Nothing was saved or changed.")
+    else:
+        said = (f"{review['listed']} to go through: {counts['two-ways']} recorded two ways, {counts['overdue']} overdue, "
+                f"{counts['due-soon']} due today or in the next {SOON_DAYS} days, "
+                + (f"{counts['start-this-week']} to start this week, " if counts["start-this-week"] else "")
+                + f"{counts['waiting']} waiting on others with "
+                f"no due date and {counts['no-due-date']} with no due date. "
+                + (f"{later} more {'is' if later == 1 else 'are'} due later, from {review['next_later']}, and not in the "
+                   "list. " if later else "")
+                + "Nothing was saved or changed.")
     partial = " Partial: something could not be read; see could_not_read." if folder.problems else ""
     scope = f"{folder.label(args.project)} and the projects inside it" if args.project else "every project"
     plan = folder.archive_plan(folder.now)
@@ -1511,6 +1599,8 @@ def _run(args) -> tuple:
         raise Stop("A review list covers every project or one project; leave out --by-person.")
     if args.review and args.save:
         raise Stop("A review list is gone through in chat and is never saved as a page; leave out --save.")
+    if args.by_box and not args.review:
+        raise Stop("--by-box sorts the review list; add --review.")
     folder = Folder(pace, owners, args.as_at)
     folder.owner_names = {" ".join(name.split()) for name in owners if name.strip()}
     zone_note = (f" Dates are compared in {folder.zone_name} time, from Pace.md." if folder.zone_name else
@@ -1628,6 +1718,7 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--by-person", action="store_true", help="what each person owes and waits for")
     parser.add_argument("--owner", action="append", help="another spelling of the owner's name as records write it in owed-by and for, beside the Owner: lines in Pace.md; repeat for each ('owner' always counts)")
     parser.add_argument("--review", action="store_true", help="the Weekly review add-in's numbered list, for chat; with --project, that project and the projects inside it")
+    parser.add_argument("--by-box", action="store_true", help="with --review: list every open item by its box in the important and urgent matrix, then by rank, then by due date")
     parser.add_argument("--asked", help="the owner's question, for the page's Asked line")
     parser.add_argument("--as-at", help="the moment to make the overview for, with its offset (default: now)")
     parser.add_argument("--template", help="a customised copy of the page template (default: the shipped one)")

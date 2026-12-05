@@ -34,6 +34,7 @@ CATALOGUE = (
     "Power BI",
     "Xero",
     "Contracts",
+    "Research brief",
 )
 HEADINGS = ("When to use it", "What it needs", "Steps", "What it gives back", "Limits")
 INDEX_LINE = re.compile(r"^- \*\*(?P<name>[^*]+)\*\* - (?P<purpose>[^`]+?) `(?P<path>[^`]+/ADD-IN\.md)`$")

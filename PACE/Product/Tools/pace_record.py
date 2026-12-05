@@ -87,11 +87,16 @@ ORIGINS = ("owner", "person", "source", "agent")
 CAPTURED = ("as-we-go", "at-end")
 ACTION_STATES = ("open", "done", "cancelled")
 PROJECT_FIELDS = ("owner", "target", "status")  # set by a change record; the latest one that sets each stands
+# How an action is ranked: whether it is important, the objective it sits under, whether the owner flagged it urgent,
+# and its place in its project's ranked list. Each is optional and belongs only on an action.
+PRIORITY_FIELDS = ("important", "objective", "urgent", "rank")
+OBJECTIVE_MAX = 120  # characters in an objective: a short name, not a description
 REPEATABLE = ("subject", "source")
 RECORD_ORDER = (
     "format", "request", "created", "project", "kind", "subject", "from",
-    "who", "words", "source", "by", "captured", "corrects", "separate-from", "due", "owed-by",
-    "for", "state", "owner", "target", "status", "value", "unit", "period", "definition",
+    "who", "words", "source", "by", "captured", "corrects", "separate-from", "start", "due", "owed-by",
+    "for", "state", "important", "objective", "urgent", "rank",
+    "owner", "target", "status", "value", "unit", "period", "definition",
     "act", "act-file", "act-sha256", "confirmation-request",
     "approval-system", "approval-approver", "approval-decision", "approval-time", "approval-reference",
 )
@@ -355,9 +360,10 @@ def record_problems(fields: dict, body: str, stem: str | None = None) -> list:
             out.append("a correction must stay in the same project as the record it corrects")
     if kind == "withdrawal" and not corrects:
         out.append("a withdrawal needs corrects (the record it withdraws)")
-    due = one(fields, "due")
-    if due and parse_date(due) is None:
-        out.append(f"due must be a real date like 2026-11-05, not {due!r}")
+    for key in ("start", "due"):
+        day = one(fields, key)
+        if day and parse_date(day) is None:
+            out.append(f"{key} must be a real date like 2026-11-05, not {day!r}")
     state = one(fields, "state")
     if state and kind != "action":
         out.append("state belongs only on an action")
@@ -414,6 +420,55 @@ def project_field_problems(fields: dict) -> list:
     if target and target != NO_PROJECT and parse_date(target) is None:
         out.append(f"target must be a real date like 2026-11-05, or none, not {target!r}")
     return out
+
+
+def priority_value(key: str, value: str) -> tuple:
+    """One of an action's priority fields in the form it is saved in, and what is wrong with it, as (value, problem).
+
+    important is yes or no; urgent is only ever yes, and left out when it is not; rank is a whole number from 1; an
+    objective is a short name on one line. Letter case and leading zeros are tidied: "Yes" is saved as yes, "02" as 2."""
+    text = tidy_value(value)
+    if key in ("important", "urgent"):
+        word = text.lower()
+        allowed = ("yes", "no") if key == "important" else ("yes",)
+        if word in allowed:
+            return word, None
+        if key == "urgent":
+            return text, f"urgent is only ever yes, and left out when the action is not urgent, not {text!r}"
+        return text, f"important must be yes or no, not {text!r}"
+    if key == "rank":
+        if re.fullmatch(r"[0-9]+", text) and int(text) >= 1:
+            return str(int(text)), None
+        return text, f"rank must be a whole number from 1, its place in its project's ranked list, not {text!r}"
+    if "\n" in text:
+        return text, "objective must be a short name on one line"
+    if len(text) > OBJECTIVE_MAX:
+        return text, f"objective must be a short name of at most {OBJECTIVE_MAX} characters, not {len(text)}"
+    return text, None
+
+
+def priority_field_problems(fields: dict) -> list:
+    """What is wrong with important, objective, urgent or rank on a record about to be saved.
+
+    They rank an action, so they belong only on one. As with a project's fields, records already saved are not judged by
+    this: a record-1 reader keeps any extra header line."""
+    present = [key for key in PRIORITY_FIELDS if one(fields, key)]
+    if present and one(fields, "kind") != "action":
+        return [f"{key} belongs only on an action" for key in present]
+    return [problem for key in present for problem in [priority_value(key, one(fields, key))[1]] if problem]
+def start_problems(fields: dict) -> list:
+    """What is wrong with start on a record about to be saved: it belongs only on an action, and never after its due day.
+
+    Like project_field_problems, this judges only a record being saved, never one already saved."""
+    start, due = one(fields, "start"), one(fields, "due")
+    if not start:
+        return []
+    if one(fields, "kind") != "action":
+        return ["start is the day work on an action needs to begin, so it belongs only on an action"]
+    begins, ends = parse_date(start), parse_date(due)
+    if begins and ends and begins > ends:
+        return [f"start ({start}) is after due ({due}); give a start on or before the due day, or none"]
+    return []
 
 
 def is_newer_format(fields) -> bool:
@@ -809,7 +864,7 @@ def summary(item: dict, full: bool) -> dict:
         "subjects": fields.get("subject", []),
         "from": one(fields, "from"),
     }
-    for key in ("who", "words", "corrects", "due", "owed-by", "for", "state", "owner", "target", "status", "value", "unit", "period", "act", "act-file", "act-sha256", "confirmation-request", "approval-system", "approval-approver", "approval-decision", "approval-time", "approval-reference"):
+    for key in ("who", "words", "corrects", "start", "due", "owed-by", "for", "state", *PRIORITY_FIELDS, "owner", "target", "status", "value", "unit", "period", "act", "act-file", "act-sha256", "confirmation-request", "approval-system", "approval-approver", "approval-decision", "approval-time", "approval-reference"):
         if one(fields, key):
             out[key] = one(fields, key)
     if fields.get("source"):
@@ -1084,7 +1139,8 @@ def fields_from_args(args) -> tuple:
         "request": args.request, "created": args.created, "project": args.project, "kind": args.kind,
         "subject": args.subject, "from": args.origin, "who": args.who, "words": args.words,
         "source": args.source, "by": args.by, "captured": args.captured, "corrects": args.corrects,
-        "due": args.due, "owed-by": args.owed_by, "for": args.owed_to, "state": args.state,
+        "start": args.start, "due": args.due, "owed-by": args.owed_by, "for": args.owed_to, "state": args.state,
+        "important": args.important, "objective": args.objective, "urgent": args.urgent, "rank": args.rank,
         "owner": args.owner, "target": args.target, "status": args.status,
         "value": args.value, "unit": args.unit, "period": args.period, "definition": args.definition,
     }
@@ -1119,6 +1175,12 @@ def fields_from_args(args) -> tuple:
         values = [v for v in values if v]
         if values:
             fields[key] = values
+    for key in PRIORITY_FIELDS:  # none leaves one out; otherwise it is saved in its tidy form, or refused on saving
+        if len(fields.get(key) or []) == 1:
+            if fields[key][0].lower() == NO_PROJECT:
+                del fields[key]
+            else:
+                fields[key] = [priority_value(key, fields[key][0])[0]]
     return fields, tidy_body(body)
 
 
@@ -1232,7 +1294,8 @@ def save_record(pace: Path, args, fields: dict, body: str) -> tuple:
         separate = find_duplicates(record_dir, fields, body, request)
         if separate:
             fields["separate-from"] = [" ".join(separate)]
-    problems = record_problems(fields, body, request) + project_field_problems(fields)
+    problems = (record_problems(fields, body, request) + project_field_problems(fields) + start_problems(fields)
+                + priority_field_problems(fields))
     if problems:
         return result("not-saved", "Not saved: " + "; ".join(problems) + ".", False, request=request, problems=problems)
     data = render(fields, body, RECORD_ORDER)
@@ -1646,7 +1709,8 @@ def cmd_history(args) -> tuple:
                   corrections=tree, missing=missing, coverage=coverage, issues=issues)
 
 
-ACTION_CHANGE_FIELDS = (("state", "state"), ("due", "due"), ("owed-by", "owed_by"), ("for", "owed_to"))
+ACTION_CHANGE_FIELDS = (("state", "state"), ("start", "start"), ("due", "due"), ("owed-by", "owed_by"), ("for", "owed_to"),
+                        ("important", "important"), ("objective", "objective"), ("urgent", "urgent"), ("rank", "rank"))
 # Who said it and when come from the update itself; every other line of the current account is carried over.
 FROM_THE_UPDATE = ("format", "request", "created", "from", "who", "words", "by", "captured", "corrects")
 
@@ -1731,12 +1795,14 @@ def item_story(record_dir: Path, request: str, project: str) -> dict:
 def action_changes(fields: dict, args) -> tuple:
     """The new value of each action field this update gives, and the change in plain words, as (values, sentences).
 
-    "none" clears due, owed-by or for. A field the update does not give keeps its current value."""
+    "none" clears every one but state. A field the update does not give keeps its current value."""
     values, sentences = {}, []
     for key, attr in ACTION_CHANGE_FIELDS:
         now = one(fields, key) or ("open" if key == "state" else "")
         given = getattr(args, attr)
         new = now if given is None else ("" if given.strip().lower() == NO_PROJECT and key != "state" else tidy_value(given))
+        if new and given is not None and key in PRIORITY_FIELDS:
+            new = priority_value(key, new)[0]
         values[key] = new
         if new == now:
             continue
@@ -1745,6 +1811,18 @@ def action_changes(fields: dict, args) -> tuple:
         elif key == "due":
             was = f" (was {day_words(parse_date(now))})" if parse_date(now) else ""
             sentences.append(f"Due {day_words(parse_date(new))}{was}." if new else f"No due date now{was}.")
+        elif key == "important":
+            was = f" (was {'important' if now == 'yes' else 'not important'})" if now else ""
+            sentences.append({"yes": "Important", "no": "Not important"}.get(new, "Not marked important or not now") + f"{was}.")
+        elif key == "urgent":
+            sentences.append("Flagged urgent." if new else "No longer flagged urgent.")
+        elif key in ("objective", "rank"):
+            was = f" (was {now})" if now else ""
+            label = "Objective:" if key == "objective" else "Rank"
+            sentences.append(f"{label} {new}{was}." if new else f"No {key} now{was}.")
+        elif key == "start":
+            was = f" (was {day_words(parse_date(now))})" if parse_date(now) else ""
+            sentences.append(f"Starts {day_words(parse_date(new))}{was}." if new else f"No start date now{was}.")
         else:
             label = "owed by" if key == "owed-by" else "for"
             was = f" (was {now})" if now else ""
@@ -1753,8 +1831,9 @@ def action_changes(fields: dict, args) -> tuple:
 
 
 def cmd_update_action(args) -> tuple:
-    """Save a correction of an action's current account that changes its state, due day, who owes it, who it is for or
-    its text: a note of the owner's own, such as the next step, or the whole text given again.
+    """Save a correction of an action's current account that changes its state, start day, due day, who owes it, who it
+    is for, how it is ranked (important, objective, urgent, rank) or its text: a note of the owner's own, such as the
+    next step, or the whole text given again.
 
     Everything else is carried over from the current account: its project, subjects, sources, every other header line
     and its text, with the change added in plain words. Who said it and when come from this update, and a project's
@@ -1786,9 +1865,15 @@ def cmd_update_action(args) -> tuple:
         return result("not-saved", f"Not saved: the request {args.request} is for project {REQUEST.match(args.request).group(2)}, "
                       f"but the action is in {project}. Make the request with new-request --project {project}.",
                       False, request=args.request)
-    if args.due is not None and args.due.strip().lower() != NO_PROJECT and parse_date(args.due.strip()) is None:
-        return result("not-saved", f"Not saved: due must be a real date like 2026-11-05, or none, not {args.due!r}.",
-                      False, request=args.request)
+    for key, given in (("start", args.start), ("due", args.due)):
+        if given is not None and given.strip().lower() != NO_PROJECT and parse_date(given.strip()) is None:
+            return result("not-saved", f"Not saved: {key} must be a real date like 2026-11-05, or none, not {given!r}.",
+                          False, request=args.request)
+    for key in PRIORITY_FIELDS:
+        given = getattr(args, key)
+        problem = priority_value(key, given)[1] if given is not None and given.strip().lower() != NO_PROJECT else None
+        if problem:
+            return result("not-saved", f"Not saved: {problem}, or none to clear it.", False, request=args.request)
     values, sentences = action_changes(old, args)
     # A note of the owner's own, such as the next step, or new text in place of the old, is a change on its own too.
     if args.body is not None:
@@ -1799,8 +1884,9 @@ def cmd_update_action(args) -> tuple:
         body = tidy_body("\n\n".join(part for part in (before["body"], " ".join(sentences), note) if part.strip()))
         new_text = bool(note)
     if not sentences and not new_text:
-        return result("not-saved", "Not saved: nothing would change. Give a new --state, --due, --owed-by or --for, or "
-                      "new text with --note or --body.", False, request=args.request)
+        return result("not-saved", "Not saved: nothing would change. Give a new --state, --start, --due, --owed-by, "
+                      "--for, --important, --objective, --urgent or --rank, or new text with --note or --body.", False,
+                      request=args.request)
     changes = sentences or (["Text replaced."] if args.body is not None else ["Note added."])
     changed = {key for key, _ in ACTION_CHANGE_FIELDS}
     fields = {key: list(values) for key, values in old.items()
@@ -2618,10 +2704,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--captured", choices=CAPTURED)
     p.add_argument("--corrects")
     p.add_argument("--source-file", action="append", default=[], help="a source file; its place and fingerprint are recorded")
+    p.add_argument("--start", help="on an action: the day work needs to begin, like 2026-11-23")
     p.add_argument("--due")
     p.add_argument("--owed-by")
     p.add_argument("--for", dest="owed_to")
     p.add_argument("--state", choices=ACTION_STATES)
+    p.add_argument("--important", help="on an action: yes or no")
+    p.add_argument("--objective", help="on an action: a short name for the objective it sits under")
+    p.add_argument("--urgent", help="on an action: yes when the owner flagged it or something live is wrong")
+    p.add_argument("--rank", help="on an action: its place in its project's ranked list, a whole number from 1")
     p.add_argument("--owner", help="on a change: who leads the project now (none clears it)")
     p.add_argument("--target", help="on a change: the project's target date, like 2026-11-05 (none clears it)")
     p.add_argument("--status", help="on a change: a short status in words (none clears it)")
@@ -2636,14 +2727,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-unknown-project", action="store_true")
     p.set_defaults(run=cmd_create)
 
-    p = sub.add_parser("update-action", help="save a correction that marks an action done or cancelled, or changes its due "
-                       "day, who owes it or its text, carrying over the rest of its current account")
+    p = sub.add_parser("update-action", help="save a correction that marks an action done or cancelled, or changes its start "
+                       "or due day, who owes it, how it is ranked or its text, carrying over the rest of its current account")
     p.add_argument("--request", required=True, help="a new request id in the action's project (reuse it for a retry)")
     p.add_argument("--corrects", required=True, help="the request id of the action's current account")
     p.add_argument("--state", choices=ACTION_STATES)
+    p.add_argument("--start", help="the new start day, when work needs to begin, like 2026-11-23, or none to clear it")
     p.add_argument("--due", help="the new due day, like 2026-11-05, or none to clear it")
     p.add_argument("--owed-by", help="who owes it now, or none")
     p.add_argument("--for", dest="owed_to", help="who it is for now, or none")
+    p.add_argument("--important", help="yes or no, or none to clear it")
+    p.add_argument("--objective", help="a short name for the objective it sits under, or none to clear it")
+    p.add_argument("--urgent", help="yes when the owner flagged it or something live is wrong, or none to clear it")
+    p.add_argument("--rank", help="its place in its project's ranked list, a whole number from 1, or none to clear it")
     p.add_argument("--from", dest="origin", choices=ORIGINS, required=True)
     p.add_argument("--who")
     p.add_argument("--words")

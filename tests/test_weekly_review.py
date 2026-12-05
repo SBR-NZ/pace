@@ -67,8 +67,8 @@ class ReviewListTests(OverviewCase):
         ])
         numbers = [item["number"] for group in out["groups"] for item in group["items"]]
         self.assertEqual(numbers, list(range(1, 9)))
-        self.assertEqual(out["counts"], {"two-ways": 1, "overdue": 2, "due-soon": 2, "waiting": 1, "no-due-date": 2,
-                                         "due_later": 1})
+        self.assertEqual(out["counts"], {"two-ways": 1, "overdue": 2, "due-soon": 2, "start-this-week": 0, "waiting": 1,
+                                         "no-due-date": 2, "due_later": 1})
         self.assertIn("8 to go through: 1 recorded two ways, 2 overdue, 2 due today or in the next 7 days, 1 waiting on "
                       "others with no due date and 2 with no due date. 1 more is due later, from 2026-11-10, and not in the "
                       "list. Nothing was saved or changed.", out["message"])

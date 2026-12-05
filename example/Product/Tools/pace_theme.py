@@ -31,6 +31,17 @@ WHITE = "#ffffff"
 # SBR's look, as the Project overview template has it: an accent too hard to read falls back to Pace's own.
 SBR = {"text": "#35293d", "background": "#faf6f0", "accent": "#4f5c10", "highlight": "#dbf36b"}
 ROLES = ("bg", "panel", "text", "muted", "rule", "accent", "mark", "on-mark")
+# SBR's look in full, as the Project overview template's style block has it, for a page made without that template,
+# such as a research brief's.
+SBR_LOOK = {
+    "light": {"bg": "#faf6f0", "panel": "#f2ebe2", "text": "#35293d", "muted": "#5e5068", "rule": "#e9e0d8",
+              "accent": "#4f5c10", "mark": "#dbf36b", "on-mark": "#35293d"},
+    "dark": {"bg": "#35293d", "panel": "#3f3248", "text": "#faf6f0", "muted": "#c9bad6", "rule": "#5a4a66",
+             "accent": "#dbf36b", "mark": "#dbf36b", "on-mark": "#35293d"},
+    "print": {"bg": "#ffffff", "panel": "#ffffff", "text": "#35293d", "muted": "#4b3f55", "rule": "#b5a79a",
+              "accent": "#4f5c10", "mark": "#ffffff", "on-mark": "#35293d"},
+}
+SBR_FONT = '"Instrument Sans", Arial, sans-serif'
 
 
 # ------------------------------------------------------------------ colours
@@ -189,7 +200,7 @@ def relative(pace: Path, path: Path) -> str:
 def default(notes=None, source=None, kits=None, problems=None) -> dict:
     """SBR's look: nothing to add to the template's styles, and its wordmark kept."""
     return {"used": False, "name": None, "source": source, "kits": kits or [], "css": "", "mark": None, "kept": [],
-            "notes": list(notes or []), "problems": sorted(problems or [])}
+            "notes": list(notes or []), "problems": sorted(problems or []), "font": None}
 
 
 def load(pace: Path) -> dict:
@@ -306,7 +317,7 @@ def from_tokens(data, where: str, names: list) -> dict:
         name = None
     notes = [f"{where}: {note}" for note in notes]
     return {"used": True, "name": name, "source": where, "kits": names, "css": css(theme, family), "mark": mark,
-            "kept": kept, "notes": notes, "problems": sorted(problems), "colours": theme}
+            "kept": kept, "notes": notes, "problems": sorted(problems), "colours": theme, "font": family}
 
 
 def derive(text: str, background: str, accent: str, highlight, notes: list, kept: list, problems: set) -> dict:
@@ -374,3 +385,18 @@ def css(theme: dict, family) -> str:
     lines += [".brandname { margin: 0; color: var(--text); font-size: 1.35rem; font-weight: 600; line-height: 1.2; "
               "overflow-wrap: anywhere; }", "</style>"]
     return "\n".join(lines)
+
+
+def page_tokens(theme: dict) -> str:
+    """The colour tokens and font for a page Pace makes without the overview template, such as a research brief's: the
+    brand kit's look when theme uses one, otherwise SBR's. Dark colours follow the viewer's setting unless the page
+    is told otherwise with data-theme, as a private Claude page can be; printed pages use their own."""
+    colours = theme["colours"] if theme.get("used") and theme.get("colours") else SBR_LOOK
+    family = f'"{theme["font"]}", {SBR_FONT}' if theme.get("used") and theme.get("font") else SBR_FONT
+    return "\n".join([
+        ":root {", "  color-scheme: light;", block(colours["light"]), f"  --font: {family};", "}",
+        "@media (prefers-color-scheme: dark) {", '  :root:not([data-theme="light"]) {', "    color-scheme: dark;",
+        block(colours["dark"], "    "), "  }", "}",
+        ':root[data-theme="dark"] {', "  color-scheme: dark;", block(colours["dark"]), "}",
+        "@media print {", "  :root, :root[data-theme] {", "    color-scheme: light;", block(colours["print"], "    "), "  }", "}",
+    ])

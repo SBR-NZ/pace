@@ -22,11 +22,12 @@ When the owner asks for a weekly review, to go through or tidy up open work, or 
    - **Recorded two ways**: items with competing accounts. Show both accounts and ask which stands.
    - **Overdue**: the longest late first.
    - **Due today and in the next 7 days**: the earliest first.
+   - **Start this week**: work due later, or with no due date, whose start date is in the next 7 days or has passed, the earliest start first. Each line gives the start date as well as the due date.
    - **Waiting on others, with no due date**: work someone else owes, the oldest first. Offer to draft a chase; nothing is sent without the owner's own go-ahead.
    - **No due date**: the rest, the oldest first, with any that name no person.
    Then say how many items are due later and so are not in the list.
 5. Go one group at a time, and no more than 15 items at once, so the owner can answer as they go.
-6. Ask the owner what changes, by number. For each item they can say done, cancelled, a new due day, who owes it now or who it is for. An item they do not name stays as it is: never mark work done because it looks finished, is old or was skipped.
+6. Ask the owner what changes, by number. For each item they can say done, cancelled, a new due day, a new start day, when work on it needs to begin, who owes it now or who it is for. An item they do not name stays as it is: never mark work done because it looks finished, is old or was skipped.
 7. Before saving, show the changes as one list, such as "3. Board pack: done" or "12. Supplier call: due Friday 6 November 2026", and ask the owner to confirm. A day given in words, such as "Friday", is turned into a date and shown for the owner to check.
 8. On the owner's yes in their own words, save each change as its own record that corrects the item's current account, with the owner's words, as [Records and source evidence](../../Help/records.md) describes; the record tool has a command for exactly this. Read each one back, call it saved only then, and say which, if any, could not be saved.
 9. For an item recorded two ways, once the owner says which account stands, withdraw the other, then make any change the owner gave to the one that stands.

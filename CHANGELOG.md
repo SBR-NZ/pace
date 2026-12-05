@@ -2,6 +2,40 @@
 
 Versions use `MAJOR.MINOR.PATCH`. This file describes repository changes, not an installation receipt or an owner's approval.
 
+## 3.21.0 - Ranking open work by how important and urgent it is
+
+- **An action can say how important and urgent it is, and where it ranks.** Four optional lines: `important` (`yes` or `no`), `objective` (a short name for the objective it sits under), `urgent` (`yes` when the owner flagged it or something live that people rely on is wrong, and left out otherwise) and `rank` (its place in its project's ranked list, a whole number from 1).
+  - The record tool's `create` takes `--important`, `--objective`, `--urgent` and `--rank` on an action, and `update-action` sets, changes or clears each (`none` clears), saying the change in plain words, such as "Rank 1 (was 3)." Any other update carries them over.
+  - A value that is not one of these, or one of them on anything but an action, is refused with the reason, and nothing is saved. `Yes` is saved as `yes` and `02` as `2`. An action without them is saved and read exactly as before.
+- **The review list gives each item its box** in the important and urgent matrix: 1 important and urgent, 2 urgent and not important, 3 important and not urgent, 4 neither, or `unsorted` while `important` has never been set. Work is urgent when it is flagged, or its due date has passed or is in the next 7 days. Each item also has its `important`, `objective`, `urgent` and `rank`; the list is otherwise unchanged.
+- **`--review --by-box` lists every open item by box**, work due later included: box 1 to 4, then work not yet sorted, each by rank, then by due date, then oldest first. Work recorded two ways still comes first, and there is no Start this week group: work with a start date sits in its box. Each line gives its rank and objective.
+- Help: record format, records (a new part, Important, urgent and ranked) and assistants and dated views say so.
+- Tests cover each field on `create` and `update-action`, the values refused, carrying them over, each box with the 7-day edge, the order by box and the help.
+
+## 3.20.0 - Start dates on actions, and what to start this week
+
+- **An action can carry a start date**, the day work on it needs to begin, as well as its due date, so longer work shows in the weekly review the week it needs to begin, not only once it is due within 7 days.
+  - The record tool's `create` takes `--start`, and `update-action` takes `--start` to set or change it, or `none` to clear it, saying the change in plain words, such as "Starts 23 November 2026 (was 20 November 2026)." An update that does not give it carries it over.
+  - A start must be a real date and never after the due day, whether the start or the due day is the one that changes; a start on anything but an action is refused. An action with no start date is saved and read as before.
+- **The review list has a Start this week group**, after the work due in the next 7 days: work due later, or with no due date, whose start date is in the next 7 days or has passed, the earliest start first. Each line gives the start date as well as the due date, such as "4. Start 5 Nov 2026 (in 3 days), due 30 Nov 2026". Each item is listed once, in the first group it fits, so work due in the next 7 days stays there whatever its start date, and `due_later` counts only work due later that is not starting yet.
+  - Each item in the list, and each account of work recorded two ways, gives its `start`, or null; `counts` gives `start-this-week`. Nothing else in the list's JSON changes.
+- **The overview pages show a start date** when a line is opened, before its due date.
+- Help: the record format, records (`create` and `update-action`), assistants and dated views, and the Weekly review and Project overview add-ins say so.
+- Tests cover saving, changing and clearing a start date, what is refused, the Start this week group and its edges, a start date on the page, and work with no start date listed as before.
+
+## 3.19.0 - Research briefs
+
+- **A research brief of the owner's own.** The new Research brief add-in sets up a regular round-up of news on what the owner chooses, as often as they choose (weekly unless they say otherwise), researched by their assistant from public sources and kept on its own page.
+  - It makes the brief as an add-in of the owner's own, in a folder in `3 My add-ins/`: an `ADD-IN.md` that runs the shipped steps, a `Brief.md` with who it is for, its sections in groups, its sources and rules, and a `Watch list.md` of topics covered on every run. It runs the brief once, and on the owner's yes sets up a scheduled task, then asks the owner to switch the task's connectors off in the Claude app, since a run needs only web search and the Pace folder.
+  - The page builder lives in Product, `Product/Tools/pace_brief.py`, so an update reaches every brief. It makes a brief's folder without replacing any file, checks a brief, gives each run's edition and research window in the owner's time zone, writes an empty research file, and builds the page from the research. It stops on what it cannot use, such as a section the brief does not have, and tidies what it safely can, with a note for each: an item outside the research window, a link given twice, too many items, a summary bullet that points at nothing, an em dash.
+  - The page uses Pace's shared theme, SBR's look or the owner's brand kit, with the owner's name at the top and a small Pace by SBR credit. It needs nothing from the internet and reads the same on a phone, in light or dark, and printed.
+  - It is published to the brief's private Claude page with Claude's Artifact tool, always to the same link, or saved as a new page in `2 Views/` by an assistant that cannot publish it, never replacing a file and read back.
+  - A brief the owner already has, with its own steps and page builder, can move onto it and keep its sections, watch list and page. Its old files move into a `Before Research brief` folder inside it, nothing is deleted, and its folder and index line stay where they are.
+- **Getting started offers a research brief**, asking what to research and how often, and sets it up with the Research brief add-in on the owner's yes.
+- `Product/Tools/pace_theme.py` holds SBR's look in full, as the Project overview template has it, for pages made without that template, and gives a brand kit's font to such pages too.
+- Help: a new Research briefs page; add-ins, assistants and dated views, the Getting started add-in and `docs/layout.md` say so.
+- Tests cover the add-in and its launcher, Getting started's offer, a new brief's files and index line, checking a brief, each run's dates, the page with and without a brand kit or an owner line, research the page cannot use, what is tidied, saving in `2 Views/`, and taking over a brief already there.
+
 ## 3.18.0 - Brand kits, client data at setup, and add-in links
 
 - **Pages can carry the owner's own brand.** The pages Pace makes, starting with the Project overview's, keep SBR's look unless the owner switches on a brand kit: an add-in of their own, in a folder of its own in `3 My add-ins/`, whose `brand-tokens.json` gives the brand's name and its text, background and accent colours, with a highlight colour and a font if wanted.

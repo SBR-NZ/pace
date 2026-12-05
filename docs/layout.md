@@ -5,7 +5,7 @@
 | Need | Path in PACE | Ownership |
 | --- | --- | --- |
 | Chat entry point and add-in index | `PACE/Pace.md` | Owner's lines below each mark, never changed by updates; Pace's own parts kept current by updates while the owner has not changed them (`Product/Help/updates.md`) |
-| Versioned Product and core help | `PACE/Product/` (`Help/` for help, `Tools/` for the record tool, updater, overview tool, its page theme, health check and archive tool, `LICENSE.md` for the licence) | Shipped Product; this is the canonical Product source in the repo |
+| Versioned Product and core help | `PACE/Product/` (`Help/` for help, `Tools/` for the record tool, updater, overview tool, its page theme, brief tool, health check and archive tool, `LICENSE.md` for the licence) | Shipped Product; this is the canonical Product source in the repo |
 | Shipped add-ins | `PACE/Product/Pace add-ins/` | Product; one folder per add-in with its `ADD-IN.md` and optional host launchers (Project overview also has its page template), all off until listed in `Pace.md` |
 | Records | `PACE/Record/` | Owner; one new file per record in format record-1 (`Product/Help/record-format.md`), never edited; finished work more than 3 months old may be archived, on the owner's yes, into year and month folders such as `Record/2026/07/` (`Product/Help/records.md`) |
 | Projects | `PACE/1 Projects/` | Owner; project folders, each inside its parent's folder at any depth (usually `<parent project>/<project>/`) and numbered from 3.16.0, such as `01. Kowhai Books/02. Budget 2027/`, each with a `Pace project.md` holding its stable id and an `01. Documents/` folder, where each piece of work has one working file and an `Archive/` of the dated versions that went out (`Product/Help/projects.md`) |

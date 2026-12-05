@@ -35,8 +35,9 @@ These ship in `Product/Pace add-ins/`, each in its own folder, and are all off:
 | Power BI | Reading figures from Power BI, only through a read-only connection the host actually has. |
 | Xero | Reading figures from Xero, only through the owner's own Xero connection when the host has one. |
 | Contracts | Setting down how one workbook or recurring job must work, and reading back what is built. |
+| Research brief | Setting up and running a research brief of the owner's own: news on what they choose, as often as they choose, researched from public sources and kept on its own page. |
 
-Project overview is the only add-in that makes a page. Its page template, `overview-template.html`, sits beside its `ADD-IN.md`. An assistant that can run Python makes the page with `Product/Tools/pace_overview.py`; any other assistant fills the template in by hand. The page is one self-contained HTML file in SBR's brand, or in the owner's own from a brand kit (below), with no script, link, image file, font file or network use; its only drawing is the SBR wordmark, kept in the template, which a brand kit replaces with the brand's name. The other add-ins answer in chat with plain lists; the owner can ask for any answer to be kept as a dated view.
+Project overview and Research brief are the add-ins that make pages. The Project overview's page template, `overview-template.html`, sits beside its `ADD-IN.md`. An assistant that can run Python makes the page with `Product/Tools/pace_overview.py`; any other assistant fills the template in by hand. The page is one self-contained HTML file in SBR's brand, or in the owner's own from a brand kit (below), with no script, link, image file, font file or network use; its only drawing is the SBR wordmark, kept in the template, which a brand kit replaces with the brand's name. Each research brief's page is built by `Product/Tools/pace_brief.py` in the same shared theme, with the owner's name at the top, as [Research briefs](research-briefs.md) describes. The other add-ins answer in chat with plain lists; the owner can ask for any answer to be kept as a dated view.
 
 ## Switching one on or off
 
@@ -54,6 +55,7 @@ To switch an add-in on, add its line to the add-in index in `Pace.md`, below the
 - **Power BI** - Read figures from a Power BI report or model, only through a read-only connection this host actually has. `Product/Pace add-ins/Power BI/ADD-IN.md`
 - **Xero** - Read figures from Xero reports, only through the owner's own Xero connection when this host has one. `Product/Pace add-ins/Xero/ADD-IN.md`
 - **Contracts** - Set down in plain English how one workbook or recurring job must work, then read back what is built against it. `Product/Pace add-ins/Contracts/ADD-IN.md`
+- **Research brief** - Set up a research brief of the owner's own, on what they choose and as often as they choose, and run it: researched from public sources and published to its own page. `Product/Pace add-ins/Research brief/ADD-IN.md`
 ```
 
 Each line is the add-in's name in bold, a hyphen, its one-line purpose, and the path to its file from the Pace folder.
@@ -78,7 +80,7 @@ Create a folder in `3 My add-ins/` with an `ADD-IN.md` in the format below. Chec
 
 ## Brand kits
 
-The pages Pace makes, such as the Project overview's, use SBR's look. For the owner's own brand instead, make an add-in of their own as a brand kit: a folder of its own in `3 My add-ins/` with an `ADD-IN.md` and, beside it, a `brand-tokens.json` like the one below, switched on in the index like any add-in. The overview tool uses it for each page it makes from then on. A page filled in by hand keeps SBR's look.
+The pages Pace makes, such as the Project overview's and each research brief's, use SBR's look. For the owner's own brand instead, make an add-in of their own as a brand kit: a folder of its own in `3 My add-ins/` with an `ADD-IN.md` and, beside it, a `brand-tokens.json` like the one below, switched on in the index like any add-in. The overview tool and the brief tool use it for each page they make from then on. A page filled in by hand keeps SBR's look.
 
 Its `ADD-IN.md` follows the format below: its purpose, such as "Give the pages Pace makes the Kowhai Books brand.", when to use it, saying that the overview tool reads the `brand-tokens.json` beside it for each page, and one step, to change the brand by editing that file and then run the health check. Its index line is like any other: `` - **Kowhai Books brand kit** - Give the pages Pace makes the Kowhai Books brand. `3 My add-ins/Kowhai Books brand kit/ADD-IN.md` ``.
 

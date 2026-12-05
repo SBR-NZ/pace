@@ -273,8 +273,9 @@ class NoteOnItsOwnTests(PaceFolder):
             with self.subTest(more=more):
                 _, out, code = self.update(*more)
                 self.assertEqual((out["status"], code), ("not-saved", 1), out)
-                self.assertEqual(out["message"], "Not saved: nothing would change. Give a new --state, --due, --owed-by "
-                                 "or --for, or new text with --note or --body.")
+                self.assertEqual(out["message"], "Not saved: nothing would change. Give a new --state, --start, --due, "
+                                 "--owed-by, --for, --important, --objective, --urgent or --rank, or new text with "
+                                 "--note or --body.")
         self.assertEqual(self.record_files(), before)
 
     def test_the_help_says_a_note_is_a_change(self):

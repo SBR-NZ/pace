@@ -291,7 +291,9 @@ class HealthCheckFindings(CheckCase):
 class HelpFindings(unittest.TestCase):
     def test_l11_the_help_says_what_the_tools_do(self):
         add_ins = (PACE_FOLDER / "Product/Help/add-ins.md").read_text(encoding="utf-8")
-        self.assertIn("Project overview is the only add-in that makes a page. Its page template", add_ins)
+        # Until 3.19.0 Project overview was the only add-in that made a page; Research brief makes one too.
+        self.assertIn("Project overview and Research brief are the add-ins that make pages. The Project overview's page "
+                      "template", add_ins)
         hosts = (PACE_FOLDER / "Product/Help/hosts-and-views.md").read_text(encoding="utf-8")
         review = next(part for part in hosts.split("\n\n") if part.startswith("The fourth command gives"))
         self.assertNotIn("Without `--save`, nothing is saved.", review)
