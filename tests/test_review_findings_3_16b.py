@@ -105,8 +105,12 @@ class FreeNumberTests(Case):
 
     def test_the_owners_own_99_archive_made_a_project_holds_no_one_back(self):
         (self.pace / "1 Projects" / pr.numbered_name(99, "Archive")).mkdir()
-        out, _ = self.new("archive", "Archive")
-        self.assertEqual(out["folder"], numbered((99, "Archive")), out)
+        # From 3.22.0 a folder named Archive is the archive of the folder it is in, so project-new never makes it a
+        # project; one made a project by hand before then is still read as one.
+        out, code = self.new("archive", "Archive")
+        self.assertEqual((out["status"], code), ("not-saved", 1), out)
+        self.assertIn("'Archive' cannot be a project's name", out["message"])
+        write_project(self.pace, "archive", pr.numbered_name(99, "Archive"))
         out, code = self.new("garden", "Garden plans")
         self.assertEqual((out["status"], code, out["folder"]), ("saved", 0, numbered((1, "Garden plans"))), out)
 
@@ -280,9 +284,14 @@ class UpdaterGuardTests(Case):
     def test_a_numbered_project_inside_one_not_numbered_yet_stops_an_older_release(self):
         write_project(self.pace, "kowhai", "Kowhai Books")  # made before 3.16.0
         self.assertEqual(pu.numbers_stop(self.pace, OLDER), "")
+        write_project(self.pace, "kowhai-budget", "Kowhai Books/02. Budget 2027", parent="kowhai")  # numbered by hand
+        self.assertIn("Install Pace 3.16.0 or later instead", pu.numbers_stop(self.pace, OLDER))
+        shutil.rmtree(self.pace / "1 Projects/Kowhai Books/02. Budget 2027")
+        # Made from 3.22.0, its Pace project.md is in Project info/, which stops an older release too.
         out, _ = self.new("kowhai-budget", "Budget 2027", "kowhai")
         self.assertEqual(out["folder"], numbered("Kowhai Books", (2, "Budget 2027")), out)
-        self.assertIn("Install Pace 3.16.0 or later instead", pu.numbers_stop(self.pace, OLDER))
+        self.assertIn("Install Pace 3.22.0 or later instead",
+                      pu.numbers_stop(self.pace, OLDER) or pu.info_stop(self.pace, OLDER))
 
     def test_folders_never_numbered_do_not_stop_an_older_release(self):
         write_project(self.pace, "fitness", "24 Hour Fitness")

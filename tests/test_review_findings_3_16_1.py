@@ -239,9 +239,9 @@ class NumbersSwappedTests(Case):
         projects = flat(HELP / "projects.md")
         self.assertIn("A record finds whichever folder now has the name and number it wrote", projects)
         self.assertIn("never give a number to another folder of the same name.", projects)
-        self.assertIn("Records do not follow a number changed or taken off by hand, since nothing says which folder was "
-                      "meant: a confirmation of a file in such a folder then reads as not checked and needs the owner's "
-                      "words again.", projects)
+        self.assertIn("Records do not follow any other folder's number changed or taken off by hand, since nothing says "
+                      "which folder was meant: a confirmation of a file in such a folder then reads as not checked and needs "
+                      "the owner's words again.", projects)
         self.assertNotIn("since the tools check the id", projects)
 
 
@@ -250,7 +250,7 @@ class StaleDocumentsTests(ConfirmCase):
     made again beside it, holding a stale copy, and read as current against it."""
 
     def test_a_path_into_01_documents_is_never_followed_into_a_documents_folder_beside_it(self):
-        self.new("kowhai", "Kowhai Books")
+        project(self.pace, "kowhai", "01. Kowhai Books")  # made before 3.22.0, with its 01. Documents/
         client = self.pace / "1 Projects/01. Kowhai Books"
         where = "1 Projects/01. Kowhai Books/01. Documents/Budget.txt"
         (self.pace / where).write_bytes(b"Invented budget.\n")
@@ -268,7 +268,7 @@ class GuardTests(ConfirmCase):
     way. Each fails once its guard is taken out of the tool, rather than on 78fb842."""
 
     def test_a_folder_of_the_owner_s_own_still_there_is_never_passed_over(self):
-        self.new("kowhai", "Kowhai Books")
+        project(self.pace, "kowhai", "01. Kowhai Books")  # made before 3.22.0, with its 01. Documents/
         documents = self.pace / "1 Projects/01. Kowhai Books/01. Documents"
         (documents / "Sources").mkdir()
         (documents / "02. Sources").mkdir()
@@ -336,8 +336,8 @@ class TextTests(ConfirmCase):
         projects = flat(HELP / "projects.md")
         for phrase in ("rename it first, such as to `24 Dezember Feier`. A record saved before the rename that names a file "
                        "in it does not find that file afterwards.",
-                       "so keep its `01.`: renumbered, it is no longer the project's Documents folder, records do not find "
-                       "their files in it, and the record tool makes a new `01. Documents/`.",
+                       "Its Documents folder keeps its `01.`: renumbered, it is no longer the project's Documents folder, "
+                       "and records do not find their files in it.",
                        "The tools still find each file through folders numbered since, by each folder's name after its "
                        "number, and only as the same kind of folder: a project's `Documents/` only as its own "
                        "`01. Documents/`."):
@@ -348,17 +348,17 @@ class TextTests(ConfirmCase):
         for promise in ("as long as only one folder could be meant", "which are left alone", "is never taken for it"):
             self.assertNotIn(promise, changelog)
         doc = " ".join(pr.numbered_path.__doc__.split())
-        self.assertIn("A number changed or taken off by hand is not followed", doc)
+        self.assertIn("Any other number changed or taken off by hand is not followed", doc)
         self.assertNotIn("Pace project.md is", doc)
 
     def test_a_project_s_documents_folder_renumbered_is_not_followed_as_the_help_says(self):
-        self.new("kowhai", "Kowhai Books")
+        project(self.pace, "kowhai", "01. Kowhai Books")  # made before 3.22.0, with its 01. Documents/
         client = self.pace / "1 Projects/01. Kowhai Books"
         (client / "01. Documents/Letter.txt").write_bytes(b"Invented letter.\n")
         recorded = "1 Projects/01. Kowhai Books/01. Documents/Letter.txt"
         (client / "01. Documents").rename(client / "99. Documents")
         self.assert_not_checked(act(recorded, b"Invented letter.\n", "kowhai"))
-        self.assertEqual(pr.working_dir(client).name, "01. Documents")
+        self.assertEqual(pr.working_dir(client), client)  # renumbered, it is an ordinary folder of the owner's
 
 
 # ------------------------------------------------------------------ the third review, of 1fa15df
@@ -368,8 +368,8 @@ class OwnFolderStillThereTests(ConfirmCase):
     a project folder of the same name, so a record of the owner's drafts was taken into the project's own file."""
 
     def test_a_folder_of_the_owner_s_own_that_holds_anything_is_never_passed_over(self):
-        self.new("kowhai", "Kowhai Books")
-        self.new("kowhai-web", "Website", "kowhai")
+        project(self.pace, "kowhai", "01. Kowhai Books")  # both made before 3.22.0, with their 01. Documents/
+        project(self.pace, "kowhai-web", "01. Kowhai Books/02. Website", parent="kowhai")
         client = self.pace / "1 Projects/01. Kowhai Books"
         (client / "02. Website/01. Documents/Brief.txt").write_bytes(INVITATION)  # the project's own brief
         drafts = client / "Website/Documents"
@@ -385,8 +385,8 @@ class OwnFolderStillThereTests(ConfirmCase):
                 self.assert_not_checked(act(recorded, INVITATION, "kowhai-web"))
 
     def test_a_record_written_before_numbering_finds_the_owner_s_drafts_not_the_project_s_file(self):
-        self.new("kowhai", "Kowhai Books")
-        self.new("kowhai-web", "Website", "kowhai")
+        project(self.pace, "kowhai", "01. Kowhai Books")  # both made before 3.22.0, with their 01. Documents/
+        project(self.pace, "kowhai-web", "01. Kowhai Books/02. Website", parent="kowhai")
         client = self.pace / "1 Projects/01. Kowhai Books"
         (client / "02. Website/01. Documents/Brief.txt").write_bytes(b"Invented brief of the project.\n")
         (client / "Website/Documents").mkdir(parents=True)
@@ -425,7 +425,7 @@ class ThirdGuardTests(Case):
         self.assertEqual(found, (client / "Documents/02. Old/Letter.txt").resolve())
 
     def test_a_file_is_never_followed_to_a_file_numbered_beside_it(self):
-        self.new("kowhai", "Kowhai Books")
+        project(self.pace, "kowhai", "01. Kowhai Books")  # made before 3.22.0, with its 01. Documents/
         documents = self.pace / "1 Projects/01. Kowhai Books/01. Documents"
         (documents / "02. Agenda.txt").write_bytes(b"Invented agenda.\n")
         recorded = "1 Projects/01. Kowhai Books/01. Documents/Agenda.txt"
@@ -443,7 +443,7 @@ class ThirdGuardTests(Case):
         self.assertEqual(pr.recorded_path(self.pace, recorded), (self.pace / recorded).resolve())  # two could be meant
 
     def test_a_file_where_a_folder_of_the_owner_s_own_was_does_not_stop_the_path(self):
-        self.new("kowhai", "Kowhai Books")
+        project(self.pace, "kowhai", "01. Kowhai Books")  # made before 3.22.0, with its 01. Documents/
         documents = self.pace / "1 Projects/01. Kowhai Books/01. Documents"
         (documents / "02. Sources").mkdir()
         (documents / "02. Sources/Letter.txt").write_bytes(b"Invented letter.\n")

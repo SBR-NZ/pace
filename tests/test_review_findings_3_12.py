@@ -149,7 +149,7 @@ class HealthCheckFindings(CheckCase):
         self.assertIn("kahu-deed (1 record), kahu-trust (1 record)", found["message"])
         self.assertIn("Only if a project is truly gone", found["fix"])
         # Make one project's identity file unreadable: its records' id is then not known to be missing.
-        (self.pace / "1 Projects/01. Kowhai Books/02. Budget 2027/Pace project.md").write_bytes(b"\xff\xfe not a project file")
+        (self.pace / "Project info/01. Kowhai Books/02. Budget 2027/Pace project.md").write_bytes(b"\xff\xfe not a project file")
         out = self.check()
         [found] = [item for item in self.found(out, "projects") if "Records use project ids" in item["message"]]
         self.assertEqual(found["level"], "warning")

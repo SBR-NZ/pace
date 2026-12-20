@@ -20,7 +20,7 @@ Repository link: https://example.invalid/imaginary/website-code
 Purpose: Invented website work.
 ```
 
-Use a repository URL or a link the owner can open. A local checkout path may be included if it helps the owner, but it is machine-specific and is not the home or a second source. Do not put credentials, access tokens, a `.git` folder or a checkout in `Repos/`. Check the project id against `Pace project.md` and ask if an id is missing, repeated or ambiguous. If a project is renamed, move the reference folder alongside it but keep the id unchanged. These references are owner files and Product updates do not change them.
+Use a repository URL or a link the owner can open. A local checkout path may be included if it helps the owner, but it is machine-specific and is not the home or a second source. Do not put credentials, access tokens, a `.git` folder or a checkout in `Repos/`. Check the project id against the project's `Pace project.md`, in its folder in `Project info/`, and ask if an id is missing, repeated or ambiguous. If a project is renamed, move the reference folder alongside it but keep the id unchanged. These references are owner files and Product updates do not change them.
 
 For a repository used by several projects, choose **one** home and keep its `Pace repo.md` there. Under each other project's matching `Repos/` path, put a short `Pace repo link.md` that names that project's id, the home project's id and the home reference path. This is a cross-project link, **not another repo home**:
 

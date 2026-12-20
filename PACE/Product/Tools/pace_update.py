@@ -75,7 +75,7 @@ OWNER_ADDINS = "3 My add-ins"
 RENAMED_FOLDERS = {"Projects": "1 Projects", "Views": "2 Views", "My add-ins": OWNER_ADDINS}
 OLDER_OWNER_ADDINS = "Pace/Add-ins/My add-ins"  # where older folders keep them; still listed and protected
 HOST_POINTERS = ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md")
-PROTECTED = ("Pace.md", "Record/", "1 Projects/", "Repos/", "2 Views/", OWNER_ADDINS + "/", OLDER_OWNER_ADDINS + "/") + HOST_POINTERS
+PROTECTED = ("Pace.md", "Record/", "1 Projects/", "Project info/", "Repos/", "2 Views/", OWNER_ADDINS + "/", OLDER_OWNER_ADDINS + "/") + HOST_POINTERS
 # Small owner files whose bytes are compared, not just their size and time.
 HASHED_OWNER_FILES = ("Pace.md",) + HOST_POINTERS
 
@@ -604,6 +604,43 @@ def numbers_stop(root: Path, release: dict) -> str:
     return (f"This Pace folder's project folders are numbered, which Pace {release['tag']}'s tools do not know: they "
             "would show each number in its project's name and take each 01. Documents/ for a folder to sort out. Install "
             "Pace 3.16.0 or later instead.")
+
+
+INFO_READER = b'INFO_DIR = "Project info"'
+
+
+def _info_projects(info: Path, depth: int = 40) -> bool:
+    """True when Project info/ holds a project's Pace project.md at any depth. Links are not followed."""
+    stack, seen = [(info, 0)], set()
+    while stack:
+        folder, level = stack.pop()
+        try:
+            real = os.path.normcase(os.path.realpath(folder))
+            if real in seen:
+                continue
+            seen.add(real)
+            with os.scandir(folder) as entries:
+                listing = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+        except OSError:
+            continue
+        for name, is_dir in listing:
+            if not is_dir and name == "Pace project.md" and level:
+                return True
+            if is_dir and level + 1 < depth:
+                stack.append((folder / name, level + 1))
+    return False
+
+
+def info_stop(root: Path, release: dict) -> str:
+    """Why this release cannot be installed here, or "": once projects keep their Pace project.md in Project info/, a
+    release whose tools do not know that folder would find no project there, and take every record for one about a
+    project that has gone."""
+    if INFO_READER in (release.get("files") or {}).get("Tools/pace_record.py", b""):
+        return ""
+    if not _info_projects(root / "Project info"):
+        return ""
+    return (f"This Pace folder's projects keep their Pace project.md in Project info/, which Pace {release['tag']}'s tools "
+            "do not know: they would find none of those projects. Install Pace 3.22.0 or later instead.")
 
 
 def folder_renames(root: Path, release: dict) -> list:
@@ -1458,7 +1495,7 @@ def preview(root, repo: str, tag: str, commit: str | None = None, *, upstream: d
     result["message"] = "This is a preview. Nothing has been installed or recorded."
     renames = folder_renames(folder, release)
     lines = old_folder_lines(folder, plan)
-    archive = archive_stop(folder, release) or numbers_stop(folder, release)
+    archive = archive_stop(folder, release) or numbers_stop(folder, release) or info_stop(folder, release)
     if archive:
         result["status"] = "cannot install"
         result["message"] += " " + archive
@@ -1504,7 +1541,7 @@ def prepare(root, repo: str, tag: str, commit: str, *, upstream: dict | None = N
     if not (folder / "Pace.md").is_file():
         raise Stop("A local proposal needs a person's Pace.md; central copies use IT change control.")
     plan = _plan(folder, repo, tag, check_commit_id(commit), upstream, expect_digest)
-    archive = archive_stop(folder, plan["release"]) or numbers_stop(folder, plan["release"])
+    archive = archive_stop(folder, plan["release"]) or numbers_stop(folder, plan["release"]) or info_stop(folder, plan["release"])
     if archive:
         raise Stop(archive + " No proposal was saved.")
     renames = folder_renames(folder, plan["release"])
@@ -1913,7 +1950,7 @@ def apply(root, repo: str, tag: str, commit: str, *, upstream: dict | None = Non
 
     plan = _plan(folder, repo, tag, commit, upstream, expect_digest)
     release = plan["release"]
-    archive = archive_stop(folder, release) or numbers_stop(folder, release)
+    archive = archive_stop(folder, release) or numbers_stop(folder, release) or info_stop(folder, release)
     if archive:
         raise Stop(archive + " Nothing was installed.")
     renames = folder_renames(folder, release)

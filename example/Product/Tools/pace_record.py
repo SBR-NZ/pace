@@ -42,11 +42,22 @@ RECORD_DIR = "Record"
 PROJECTS_DIR = "1 Projects"
 # Release 3.11.0 numbered the folders people open, so they sort above Pace's other folders. Records saved before then name them as they were.
 RENAMED_FOLDERS = {"Projects": PROJECTS_DIR, "Views": "2 Views", "My add-ins": "3 My add-ins"}
-WORKING_DIR = "Documents"
-ARCHIVE_DIR = "Archive"  # made beside a working file when a first version goes out, never with a project
+WORKING_DIR = "Documents"  # where a project kept its files before 3.22.0; a project not moved over yet still does
+ARCHIVE_DIR = "Archive"  # what a version replaced, and closed projects; any folder named Archive, numbered or not, is one
+# From 3.22.0 a project's folder in 1 Projects/ holds only the owner's files. Pace's own pages about a project, its
+# Pace project.md first, are kept in a folder with the same name and place in Project info/, which the tools read to
+# find projects. A project not moved over yet keeps its Pace project.md in its own folder and is read as before.
+INFO_DIR = "Project info"
+FINAL_DIR = "Final"          # what went out: a dated copy of the latest version of each thing, made when first needed
+SOURCES_DIR = "Sources"      # what other people sent, kept as received
+CONTRACTS_DIR = "Contracts"  # inside a project's folder in Project info/, the working pages of its contracts
+VISION_FILE = "Vision.md"
+MOVES_FILE = "Moves.csv"     # in Project info/: every move the tools make, so a path a record wrote is followed
+MOVES_BACKUP_DIR = "Moves backup"  # in Project info/: each text file whose links shorten updated, as it was, for undo
+MOVES_HEADER = ("step", "unit", "action", "old_path", "new_path", "size", "sha256", "done_at", "flag")
 # From 3.16.0 the folders in 1 Projects/ are numbered, so each keeps its place as more are added: a project folder
 # starts with its two-digit number, a full stop and a space, such as 02. Budget 2027, from 01 at the top and from 02
-# inside a project, whose Documents/ is 01. Documents/. Pages and chat show a project's name without its number. The
+# inside a project, where 01 was its Documents/ and stays kept for it. Pages and chat show a project's name without its number. The
 # full stop keeps a name that starts with digits, such as 24 Hour Fitness or 2026 Tax return, from reading as a number.
 NUMBERED_FOLDER = re.compile(r"([0-9]{2})\. (.+)", re.S)
 DOCUMENTS_NUMBER = 1
@@ -885,19 +896,41 @@ def summary(item: dict, full: bool) -> dict:
 MAX_FOLDERS_INSIDE_UNNAMED = 500  # folders looked at inside one folder with no id before the rest are named as not checked
 MAX_UNNAMED_FOLDERS = 5000        # folders with no id looked into in all, so every command stays quick
 MAX_PROJECT_DEPTH = 40            # folder levels below 1 Projects/ ever looked at
+MAX_INFO_FOLDERS = 5000           # folders looked at in Project info/, which holds only Pace's pages
+
+
+def is_archive_dir(name: str) -> bool:
+    """True for an archive: a folder named Archive, with a number or without, such as 99. Archive. It holds what a
+    version replaced and closed projects, so it is never a project of its own, and only one is kept in each folder."""
+    return name_key(plain_name(name)) == name_key(ARCHIVE_DIR)
 
 
 def scan_projects(pace: Path):
-    """Read project identity files under 1 Projects/, at any depth.
+    """Read every project: those whose Pace project.md is in Project info/, and those not moved over yet, whose
+    Pace project.md is in their own folder in 1 Projects/.
 
-    A project's own projects are folders beside its Documents/. A folder with no Pace project.md that
-    holds no project is listed for the owner to ask about, unless it sits inside another such folder; a
-    project found behind folders with no id is still read, and reported because the folder around it has
-    no id. A folder that cannot be read is named, never taken as empty. Folders whose names start with a
-    dot are left out, and Documents/ is a project's own folder in any case of its name, numbered or not.
-    Each project's name is its folder's name without its number.
+    In Project info/, a folder holding Pace project.md is a project, and one inside it is a project inside that one. Its
+    folder in 1 Projects/ is the one with the same name in the same place: inside its parent project's folder, or in
+    1 Projects/ for a project with no parent. Where no folder there has that name, the folder with the same number and
+    another name is used, as when the owner renamed it by hand; then the folder with the same name and another number
+    or none, as when they renumbered it. Only that place is looked in, and only one such folder is used: with two, or
+    none, the project is listed with no folder found, never guessed. A folder in Project info/ with no Pace project.md,
+    such as an archive, holds projects only further in.
+
+    In 1 Projects/, a folder holding Pace project.md is a project not moved over yet, read as before: its own projects
+    are folders beside its Documents/, and a folder with no id beside them is listed for the owner to ask about. In a
+    project laid out with Project info/, and at the top of 1 Projects/ once Project info/ exists, only numbered folders
+    are looked at: one with nothing matching it in Project info/ is not a project yet, and a folder with no number is
+    simply the owner's, never walked. An archive, a folder named Archive with or without a number, is never a project:
+    only the folders directly in it are looked at, for closed projects, whose parent is the project the archive is in.
+
+    A folder that cannot be read is named, never taken as empty. Folders whose names start with a dot are left out.
+    Each project's name is its folder's name without its number. Each project gives its folder in 1 Projects/ (where it
+    should be, when it was not found), info, the folder holding its Pace project.md, layout ("info" or "inside"),
+    folder_found and found: how its folder was found ("same", "number", "name", "inside" or "none").
     """
     base = pace / PROJECTS_DIR
+    info_base = pace / INFO_DIR
     projects, issues, unlabelled = [], [], []
     if not base.is_dir():
         return projects, [{"type": "missing-folder",
@@ -906,8 +939,13 @@ def scan_projects(pace: Path):
         # Projects kept under an old name are not read, so their ids could be reused: say so every time.
         issues.append({"type": "old-folder-names", "message": "Not every folder was read." + old_folder_names(pace)})
 
+    told_unread: set = set()
+
     def not_read(folder: Path, error, what="listed") -> None:
         where = rel(pace, folder)
+        if (where, what) in told_unread:  # such as 1 Projects/, listed for Project info/ and again for itself
+            return
+        told_unread.add((where, what))
         issues.append({"type": "unreadable", "folder": where,
                        "message": f"{where}/ could not be {what} ({error}), so a project inside it may be missing."})
 
@@ -955,37 +993,257 @@ def scan_projects(pace: Path):
             not_read(folder, error, "checked")
             return None
 
-    def read_one(folder: Path, depth: int, parent_id):
+    def identity(folder: Path, quiet: bool = False):
+        """What a folder's Pace project.md says, as {"id", "parent", "created", "purpose"}; None, with the problem
+        named unless quiet, when it cannot be read or is not a project-1 file with a valid id."""
         path = folder / PROJECT_FILE
         where = rel(pace, folder)
         try:
             fields, body, problems = parse(read_back(path))
         except OSError as error:
-            issues.append({"type": "unreadable", "folder": where, "message": f"{where}/{PROJECT_FILE} could not be opened: {error}"})
+            if not quiet:
+                issues.append({"type": "unreadable", "folder": where, "message": f"{where}/{PROJECT_FILE} could not be opened: {error}"})
             return None
         if fields is None or one(fields, "format") != PROJECT_FORMAT:
-            issues.append({"type": "damaged", "folder": where,
-                           "message": f"{where}/{PROJECT_FILE} is not a {PROJECT_FORMAT} file: {'; '.join(problems) or 'wrong format'}"})
+            if not quiet:
+                issues.append({"type": "damaged", "folder": where,
+                               "message": f"{where}/{PROJECT_FILE} is not a {PROJECT_FORMAT} file: {'; '.join(problems) or 'wrong format'}"})
             return None
-        pid, parent = one(fields, "id"), one(fields, "parent")
+        pid = one(fields, "id")
         if not valid_project_id(pid):
-            issues.append({"type": "damaged", "folder": where, "message": f"{where}/{PROJECT_FILE} has no valid id."})
+            if not quiet:
+                issues.append({"type": "damaged", "folder": where, "message": f"{where}/{PROJECT_FILE} has no valid id."})
             return None
-        entry = {"id": pid, "name": plain_name(folder.name), "number": folder_number(folder.name)[0], "parent": parent or "",
-                 "folder": where, "created": one(fields, "created"), "purpose": body}
-        if depth == 1 and parent != NO_PROJECT:
-            issues.append({"type": "parent-mismatch", "id": pid, "folder": where,
-                           "message": f"Project {pid} sits at the top of {PROJECTS_DIR}/ but names parent {parent!r}."})
-        if depth > 1:
-            if parent_id is None:
-                issues.append({"type": "parent-mismatch", "id": pid, "folder": where,
-                               "message": f"Project {pid} sits inside {folder.parent.name}, which has no Pace project id."})
-            elif parent != parent_id:
-                issues.append({"type": "parent-mismatch", "id": pid, "folder": where,
-                               "message": f"Project {pid} sits inside {parent_id} but names parent {parent!r}."})
+        return {"id": pid, "parent": one(fields, "parent") or "", "created": one(fields, "created"), "purpose": body}
+
+    def check_parent(entry: dict, expected, around: str) -> None:
+        """expected is NO_PROJECT for a project at the top (an archive's included), the parent's id for a project
+        inside one, and None for a project inside a folder with no id, around."""
+        pid, parent = entry["id"], entry["parent"]
+        if expected == NO_PROJECT:
+            if parent != NO_PROJECT:
+                issues.append({"type": "parent-mismatch", "id": pid, "folder": entry["folder"],
+                               "message": f"Project {pid} sits at the top of {PROJECTS_DIR}/ but names parent {parent!r}."})
+        elif expected is None:
+            issues.append({"type": "parent-mismatch", "id": pid, "folder": entry["folder"],
+                           "message": f"Project {pid} sits inside {around}, which has no Pace project id."})
+        elif parent != expected:
+            issues.append({"type": "parent-mismatch", "id": pid, "folder": entry["folder"],
+                           "message": f"Project {pid} sits inside {expected} but names parent {parent!r}."})
+
+    def read_one(folder: Path, parent_id, around: str):
+        """A project not moved over yet: its Pace project.md is in its own folder."""
+        found = identity(folder)
+        if found is None:
+            return None
+        where = rel(pace, folder)
+        entry = {"id": found["id"], "name": plain_name(folder.name), "number": folder_number(folder.name)[0],
+                 "parent": found["parent"], "folder": where, "info": where, "layout": "inside", "found": "inside",
+                 "folder_found": True, "created": found["created"], "purpose": found["purpose"]}
+        check_parent(entry, parent_id, around)
         projects.append(entry)
         return entry
 
+    # ---- Project info/: a small tree of Pace's own pages, read whole
+    claimed: dict = {}  # the place of each folder in 1 Projects/ found for a project in Project info/: that project
+    counted = {"folders": 0, "told": False}
+
+    def info_node(folder: Path, depth: int, above: frozenset) -> dict:
+        node = {"path": folder, "name": folder.name, "identity": None, "damaged": False, "children": [], "files": [],
+                "projects": False}
+        if depth > MAX_PROJECT_DEPTH:
+            issues.append({"type": "too-deep", "folder": rel(pace, folder),
+                           "message": f"The folders inside {rel(pace, folder)}/ are more than {MAX_PROJECT_DEPTH} levels below "
+                                      f"{INFO_DIR}/, so they were not checked."})
+            return node
+        try:
+            with os.scandir(folder) as entries:
+                names = sorted(entry.name for entry in entries)
+        except OSError as error:
+            not_read(folder, error)
+            node["projects"] = True  # never taken as empty
+            return node
+        for name in names:
+            path = folder / name
+            try:
+                st = os.stat(path)
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                not_read(path, error, "checked")
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                if name != PROJECT_FILE or not depth:
+                    node["files"].append(name)
+                continue
+            if name.startswith(".") or not depth and name == MOVES_BACKUP_DIR:
+                continue
+            key = folder_key(path, st)
+            if key in above:
+                issues.append({"type": "folder-loop", "folder": rel(pace, path),
+                               "message": f"{rel(pace, path)} leads back to a folder above it, so it was not read again."})
+                continue
+            counted["folders"] += 1
+            if counted["folders"] > MAX_INFO_FOLDERS:
+                if not counted["told"]:
+                    counted["told"] = True
+                    issues.append({"type": "too-many-folders", "folder": rel(pace, folder),
+                                   "message": f"{INFO_DIR}/ holds more than {MAX_INFO_FOLDERS} folders, so not all of them "
+                                              "were checked for projects."})
+                continue
+            node["children"].append(info_node(path, depth + 1, above | {key}))
+        if depth and PROJECT_FILE in names:
+            node["identity"] = identity(folder)
+            node["damaged"] = node["identity"] is None
+        node["projects"] = (node["projects"] or bool(node["identity"]) or node["damaged"]
+                            or any(child["projects"] for child in node["children"]))
+        return node
+
+    def owner_folders(level: Path):
+        """The names of the folders in a folder of 1 Projects/, leaving out those whose names start with a dot; None
+        when it cannot be listed."""
+        try:
+            with os.scandir(level) as entries:
+                return sorted(entry.name for entry in entries if not entry.name.startswith(".") and entry.is_dir())
+        except OSError as error:
+            not_read(level, error)
+            return None
+
+    def has_own_file(folder: Path) -> bool:
+        try:
+            return (folder / PROJECT_FILE).exists()
+        except OSError:
+            return False
+
+    def match(kids: list, level: Path, names) -> dict:
+        """For each node, (the name of its folder in level, how it was found), or (None, why not)."""
+        picks: dict = {}
+        if names is None:
+            return {id(kid): (None, "unreadable") for kid in kids}
+        for kid in kids:
+            same = [name for name in names if name == kid["name"]] or [
+                name for name in names if name_key(name) == name_key(kid["name"])]
+            if same:
+                picks[id(kid)] = (same[0], "same")
+        taken = {name for name, _ in picks.values()}
+        for kid in kids:
+            if id(kid) in picks:
+                continue
+            if not (kid["identity"] or kid["damaged"]):
+                # A folder with no id holding projects further in: an archive, or the folder of a project not moved
+                # over yet. Only the same name, or for an archive the one archive beside it, is that folder.
+                spare = [name for name in names if is_archive_dir(name) and name not in taken]
+                picks[id(kid)] = (spare[0], "same") if is_archive_dir(kid["name"]) and len(spare) == 1 else (None, "none")
+                continue
+            number, plain = folder_number(kid["name"])
+            pool = [name for name in names if name not in taken and not is_archive_dir(name) and not is_working_dir(name)
+                    and not has_own_file(level / name)]
+            by_number = [name for name in pool if number is not None and folder_number(name)[0] == number]
+            by_name = [name for name in pool if name_key(plain_name(name)) == name_key(plain)
+                       and folder_number(name)[0] != number]
+            ways = by_number or by_name
+            how = "number" if by_number else "name"
+            kid["candidates"] = ways
+            picks[id(kid)] = (ways[0], how) if len(ways) == 1 else (None, "two" if ways else "none")
+        # A folder two projects could each be is given to neither.
+        chosen: dict = {}
+        for name, how in picks.values():
+            if name and how in ("number", "name"):
+                chosen[name] = chosen.get(name, 0) + 1
+        for key, (name, how) in list(picks.items()):
+            if name and how in ("number", "name") and chosen[name] > 1:
+                picks[key] = (None, "two")
+        return picks
+
+    def place(node: dict, level, expected_level: Path, parent_id, around: str, unlisted: bool = False) -> None:
+        """Find the folder in 1 Projects/ of each project in this node, and of those further in. level is the folder
+        node's own folder was found to be, or None; expected_level is where it should be; unlisted, that a folder above
+        could not be listed, which was said once, so nothing further in is said to be missing."""
+        kids = [kid for kid in node["children"] if kid["projects"]]
+        if not kids:
+            return
+        picks = match(kids, level, owner_folders(level)) if level is not None else {}
+        for kid in kids:
+            name, how = picks.get(id(kid), (None, "unreadable" if unlisted else "parent-missing"))
+            folder = level / name if (level is not None and name) else None
+            expected = expected_level / kid["name"]
+            if kid["identity"]:
+                found = kid["identity"]
+                shown = folder.name if folder is not None else kid["name"]
+                entry = {"id": found["id"], "name": plain_name(shown), "number": folder_number(shown)[0],
+                         "parent": found["parent"], "folder": rel(pace, folder if folder is not None else expected),
+                         "info": rel(pace, kid["path"]), "layout": "info", "found": how if folder is not None else "none",
+                         "folder_found": folder is not None, "created": found["created"], "purpose": found["purpose"]}
+                check_parent(entry, parent_id, around)
+                projects.append(entry)
+                if folder is not None:
+                    claimed[rel(pace, folder)] = entry
+                    if how in ("number", "name"):
+                        issues.append({"type": "name-differs", "id": entry["id"], "folder": entry["folder"],
+                                       "info": entry["info"], "message": f"Project {entry['id']}'s folder is "
+                                       f"{entry['folder']}/, found by its {'number' if how == 'number' else 'name'}: its "
+                                       f"pages are in {entry['info']}/, under another name."})
+                elif how == "unreadable":
+                    pass  # the folder it is in could not be listed, which is said once; nothing is said to be missing
+                else:
+                    candidates = kid.get("candidates") or []
+                    why = {"two": f"{len(candidates)} folders there could be it: "
+                                  f"{', '.join(rel(pace, level / name) + '/' for name in candidates)}" if candidates and level
+                                  else "two projects could each be the same folder there",
+                           "parent-missing": "the folder of the project it is in was not found either"}.get(
+                               how, "no folder there has its name or its number")
+                    issues.append({"type": "no-folder", "id": entry["id"], "folder": entry["folder"], "info": entry["info"],
+                                   "message": f"Project {entry['id']} has no folder in {PROJECTS_DIR}/: nothing is at "
+                                              f"{entry['folder']}/, and {why}. Its pages are in {entry['info']}/; nothing "
+                                              "was guessed."})
+                place(kid, folder, folder if folder is not None else expected, entry["id"], kid["name"], how == "unreadable")
+            elif kid["damaged"]:
+                if folder is not None:
+                    claimed[rel(pace, folder)] = None  # named once, as damaged; its folder is not a project to ask about
+                place(kid, folder, folder if folder is not None else expected, None, kid["name"], how == "unreadable")
+            else:
+                if is_archive_dir(kid["name"]):
+                    inner = parent_id
+                else:  # the folder of a project not moved over yet, with a project inside it laid out the new way
+                    held = identity(folder, quiet=True) if folder is not None and has_own_file(folder) else None
+                    inner = held["id"] if held else None
+                place(kid, folder, folder if folder is not None else expected, inner, kid["name"], how == "unreadable")
+
+    info_root = None
+    if info_base.is_dir():
+        try:
+            root_key = folder_key(info_base, os.stat(info_base))
+        except OSError:
+            root_key = str(info_base.absolute())
+        info_root = info_node(info_base, 0, frozenset({root_key}))
+        place(info_root, base, base, NO_PROJECT, INFO_DIR)
+        strays = []
+
+        def stray(node: dict, inside_project: bool) -> None:
+            if node["identity"] or node["damaged"]:
+                for kid in node["children"]:
+                    stray(kid, True)
+                return
+            if inside_project and not node["projects"]:
+                return  # a project's own folder of pages, such as its Contracts/
+            if node["path"] != info_base and not node["projects"]:
+                strays.append(rel(pace, node["path"]) + "/")
+                return
+            for name in node["files"]:
+                if name.lower() in IGNORED_NAMES or (node["path"] == info_base and name == MOVES_FILE) or name.startswith(TEMP_PREFIX):
+                    continue
+                strays.append(rel(pace, node["path"] / name))
+            for kid in node["children"]:
+                stray(kid, inside_project)
+
+        stray(info_root, False)
+        if strays:
+            issues.append({"type": "info-without-project", "files": strays,
+                           "message": f"{len(strays)} {'page or folder' if len(strays) == 1 else 'pages or folders'} in "
+                                      f"{INFO_DIR}/ {'is' if len(strays) == 1 else 'are'} not in any project's folder there: "
+                                      f"{', '.join(strays[:8])}{' and more' if len(strays) > 8 else ''}."})
+
+    # ---- 1 Projects/: projects not moved over yet, the folders found for those in Project info/, and the rest
     overall = {"looked": 0, "told": False}
 
     def too_many(where: str, limit: int, scope: str) -> dict:
@@ -993,13 +1251,61 @@ def scan_projects(pace: Path):
                 "message": f"{where}/ {scope} more than {limit} folders with no Pace project.md, so not all of them were "
                            "checked for projects."}
 
-    def walk(folder: Path, depth: int, parent_id, above: frozenset, named: bool, budget) -> str:
+    def archive(folder: Path, depth: int, parent_id, above: frozenset, budget: dict | None = None) -> str:
+        """The closed projects in an archive: directly in it, or in a folder directly in it, such as a year's folder.
+        Nothing further in is looked at, and nothing in an archive is listed. No more than MAX_FOLDERS_INSIDE_UNNAMED
+        folders are looked at in one archive, its year folders included; past that, the archive is named."""
+        top = budget is None
+        if top:
+            budget = {"looked": 0, "told": False, "where": rel(pace, folder)}
+        children = subfolders(folder)
+        if children is None:
+            return "unknown"
+        found, unknown = False, False
+        for child, key in children:
+            if key is None:
+                unknown = True
+                continue
+            if key in above:
+                continue
+            budget["looked"] += 1
+            if budget["looked"] > MAX_FOLDERS_INSIDE_UNNAMED:
+                if not budget["told"]:
+                    budget["told"] = True
+                    issues.append(too_many(budget["where"], MAX_FOLDERS_INSIDE_UNNAMED, "is an archive and holds"))
+                unknown = True
+                break
+            where = rel(pace, child)
+            if where in claimed:
+                if claimed[where] is not None:
+                    walk(child, depth + 1, claimed[where]["id"], above | {key}, True, None, "info")
+                found = True
+                continue
+            held = holds_project_file(child)
+            if held is None:
+                unknown = True
+            elif held:
+                entry = read_one(child, parent_id, folder.name)
+                walk(child, depth + 1, entry["id"] if entry else None, above | {key}, True, None, "inside")
+                found = True
+            elif top:  # such as 99. Archive/2025/: the closed projects one folder down
+                outcome = archive(child, depth + 1, parent_id, above | {key}, budget)
+                found = found or outcome == "project"
+                unknown = unknown or outcome == "unknown"
+        return "project" if found else ("unknown" if unknown else "none")
+
+    def walk(folder: Path, depth: int, parent_id, above: frozenset, named: bool, budget, mode: str) -> str:
         """Read the projects inside folder. Returns "project" when a project is inside, "unknown" when something
         could not be checked and no project was found, and "none" otherwise.
 
         named is True for 1 Projects/ and for a project: the folders with no id inside them that hold no project
         are listed for the owner, as are those inside a folder with no id that holds a project. budget counts
-        the folders looked at inside one outermost folder with no id."""
+        the folders looked at inside one outermost folder with no id. mode is "info" for a project laid out with
+        Project info/, and for 1 Projects/ once Project info/ holds a project: there a folder with no id that holds
+        no project is listed only when it is numbered, as not a project yet, and Final/ and Sources/ are not looked
+        into. At the top of 1 Projects/, folders with no id are still looked into, so a project made before 3.22.0
+        behind one is found; in a project's folder, a folder with no number is the owner's, with all in it, as its
+        Documents/ was before 3.22.0, and is looked into only where Project info/ has a folder of the same place."""
         if depth > MAX_PROJECT_DEPTH:
             issues.append({"type": "too-deep", "folder": rel(pace, folder),
                            "message": f"The folders inside {rel(pace, folder)}/ are more than {MAX_PROJECT_DEPTH} levels below "
@@ -1017,6 +1323,20 @@ def scan_projects(pace: Path):
                 issues.append({"type": "folder-loop", "folder": rel(pace, child),
                                "message": f"{rel(pace, child)} leads back to a folder above it, so it was not read again."})
                 continue
+            where = rel(pace, child)
+            if where in claimed:  # a project whose Pace project.md is in Project info/
+                entry = claimed[where]
+                if entry is not None:
+                    if holds_project_file(child):  # and its own Pace project.md too, as a move left half done
+                        own = read_one(child, parent_id if depth > 1 else NO_PROJECT, folder.name)
+                        if own and own["id"] != entry["id"]:
+                            issues.append({"type": "duplicate-folder", "id": entry["id"], "folder": where,
+                                           "message": f"{where}/ is the folder of two projects: {entry['id']}, whose pages "
+                                                      f"are in {entry['info']}/, and {own['id']}, whose {PROJECT_FILE} is in "
+                                                      "it. Ask the owner which it is."})
+                    walk(child, depth + 1, entry["id"], above | {key}, True, None, "info")
+                found = True
+                continue
             if budget is not None:
                 budget["looked"] += 1
                 if budget["looked"] > MAX_FOLDERS_INSIDE_UNNAMED:
@@ -1030,27 +1350,37 @@ def scan_projects(pace: Path):
                 unknown = True
                 continue
             if held:
-                entry = read_one(child, depth, parent_id)
-                walk(child, depth + 1, entry["id"] if entry else None, above | {key}, True, None)
+                entry = read_one(child, parent_id if depth > 1 else NO_PROJECT, folder.name)
+                walk(child, depth + 1, entry["id"] if entry else None, above | {key}, True, None, "inside")
                 found = True
                 continue
             if child.name.startswith("."):  # a system folder such as .git, unless it holds a project
                 continue
+            if is_archive_dir(child.name) and budget is None:
+                outcome = archive(child, depth + 1, parent_id if depth > 1 else NO_PROJECT, above | {key})
+                found = found or outcome == "project"
+                unknown = unknown or outcome == "unknown"
+                continue
+            if mode == "info" and name_key(child.name) in (name_key(FINAL_DIR), name_key(SOURCES_DIR)):
+                continue  # the owner's files, never a project's
+            if (mode == "info" and depth > 1 and folder_number(child.name)[0] is None
+                    and not (pace / INFO_DIR / child.relative_to(base)).is_dir()):
+                continue  # the owner's own folder in a project's folder, and all in it, as its Documents/ was before
             overall["looked"] += 1
             if overall["looked"] > MAX_UNNAMED_FOLDERS:
                 if not overall["told"]:
                     overall["told"] = True
-                    issues.append(too_many(rel(pace, child), MAX_UNNAMED_FOLDERS, "and the folders after it come after"))
+                    issues.append(too_many(where, MAX_UNNAMED_FOLDERS, "and the folders after it come after"))
                 unknown = True
                 continue
-            inner = budget if budget is not None else {"looked": 0, "told": False, "where": rel(pace, child)}
-            outcome = walk(child, depth + 1, None, above | {key}, False, inner)
+            inner = budget if budget is not None else {"looked": 0, "told": False, "where": where}
+            outcome = walk(child, depth + 1, None, above | {key}, False, inner, "inside")
             if outcome == "project":
                 found = True
             elif outcome == "unknown":
                 unknown = True
-            else:
-                quiet.append(rel(pace, child))
+            elif mode != "info" or folder_number(child.name)[0] is not None:
+                quiet.append(where)  # in the layout with Project info/, only a numbered one: not a project yet
         if named or found:
             unlabelled.extend(quiet)
         return "project" if found else ("unknown" if unknown else "none")
@@ -1059,14 +1389,17 @@ def scan_projects(pace: Path):
         base_key = folder_key(base, os.stat(base))
     except OSError:
         base_key = str(base.absolute())
-    walk(base, 1, None, frozenset({base_key}), True, None)
+    # Once Project info/ holds a project, the folders at the top of 1 Projects/ are read as the new layout's: of the
+    # folders that hold no project, only numbered ones are listed. Until then, as before 3.22.0.
+    walk(base, 1, None, frozenset({base_key}), True, None, "info" if info_root is not None and info_root["projects"] else "inside")
+    projects.sort(key=lambda entry: (Path(entry["folder"]).parts, entry["layout"] != "info"))
     seen: dict = {}
     for entry in projects:
-        seen.setdefault(entry["id"], []).append(entry["folder"])
-    for pid, folders in seen.items():
-        if len(folders) > 1:
-            issues.append({"type": "duplicate-id", "id": pid, "folders": folders,
-                           "message": f"Project id {pid} is used by {len(folders)} folders: {', '.join(folders)}. Ask the owner which one it is."})
+        seen.setdefault(entry["id"], []).append(entry["info"])
+    for pid, places in seen.items():
+        if len(places) > 1:
+            issues.append({"type": "duplicate-id", "id": pid, "folders": places,
+                           "message": f"Project id {pid} is used by {len(places)} folders: {', '.join(places)}. Ask the owner which one it is."})
     return projects, issues, unlabelled
 
 
@@ -1095,7 +1428,7 @@ def unknown_project_issues(pace: Path, records: list) -> list:
         if project and project != NO_PROJECT and project not in known:
             missing.setdefault(project, []).append(record["request"])
     return [{"type": "unknown-project", "project": project, "requests": sorted(requests),
-             "message": f"Project {project} is used by {len(requests)} record(s) here but has no folder with that id under {PROJECTS_DIR}/.{old_folder_names(pace)}"}
+             "message": f"Project {project} is used by {len(requests)} record(s) here but has no folder with that id under {PROJECTS_DIR}/ or {INFO_DIR}/.{old_folder_names(pace)}"}
             for project, requests in sorted(missing.items())]
 
 
@@ -2039,17 +2372,260 @@ def act_location(pace: Path, path: str) -> str:
     return rel(pace, given_file(pace, path))
 
 
-def recorded_path(pace: Path, recorded: str) -> Path:
-    """A path a record wrote, from the Pace folder. One written before a folder on it was numbered still finds its file
-    in the numbered folder, so older records never need changing: Projects/ became 1 Projects/ in 3.11.0, and from
-    3.16.0 a project folder or a project's Documents/ may have gained a number, such as 02. Budget 2027/, as
-    numbered_path describes."""
+def recorded_path(pace: Path, recorded: str, fingerprint: str = "") -> Path:
+    """A path a record wrote, from the Pace folder, followed to where its file is now, as followed_path describes, so
+    older records never need changing. Where it leads nowhere, the path as written."""
+    return followed_path(pace, recorded, fingerprint)[0]
+
+
+# Rows of a move list that took a file or folder to a new place, which a path a record wrote is followed through. A
+# "zip" row says a file was packed into a zip file, which no path leads into.
+MOVE_ACTIONS = ("move", "move-folder", "rename")
+_MOVE_CACHE: dict = {}
+MAX_FINGERPRINT_FILES = 100_000  # files looked at for one with a recorded fingerprint, so a search stays quick
+
+
+def moves_files(pace: Path) -> list:
+    """Every move list the tools read: Project info/Moves.csv, where the tools list what they move, and Moves.csv in an
+    archive at the top of 1 Projects/ or in a folder there, such as a client's 99. Archive/, where earlier tidying
+    listed its moves."""
+    found = []
+    info = pace / INFO_DIR / MOVES_FILE
+    if info.is_file():
+        found.append(info)
+    base = pace / PROJECTS_DIR
+    try:
+        with os.scandir(base) as entries:
+            top = sorted(entry.name for entry in entries if entry.is_dir())
+    except OSError:
+        return found
+    for folder in [base] + [base / name for name in top]:
+        try:
+            with os.scandir(folder) as entries:
+                names = sorted(entry.name for entry in entries if entry.is_dir() and is_archive_dir(entry.name))
+        except OSError:
+            continue
+        found += [folder / name / MOVES_FILE for name in names if (folder / name / MOVES_FILE).is_file()]
+    return found
+
+
+def move_path(pace: Path, written: str) -> str:
+    """A path a move list wrote, from the Pace folder with forward slashes; "" for one outside the Pace folder."""
+    text = (written or "").strip().replace("\\", "/")
+    if not text:
+        return ""
+    if re.match(r"^[A-Za-z]:/", text) or text.startswith("/"):
+        root = str(pace).replace("\\", "/").rstrip("/") + "/"
+        if text.lower().startswith(root.lower()):
+            text = text[len(root):]
+        else:
+            return ""
+    while text.startswith("./"):
+        text = text[2:]
+    return text.strip("/")
+
+
+def move_rows(pace: Path) -> list:
+    """(old, new, action) for each row of every move list, in the order they were written, the paths from the Pace
+    folder with forward slashes. A list that cannot be read is left out."""
+    import csv  # only the commands that follow a path read a move list
+    rows = []
+    for path in moves_files(pace):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        cached = _MOVE_CACHE.get(key)
+        if cached is None:
+            cached = []
+            try:
+                with open(path, encoding="utf-8-sig", errors="replace", newline="") as handle:
+                    for row in csv.DictReader(handle):
+                        old, new = move_path(pace, row.get("old_path") or ""), move_path(pace, row.get("new_path") or "")
+                        action = (row.get("action") or "").strip().lower()
+                        if old and new and old != new:
+                            cached.append((old, new, action))
+            except (OSError, csv.Error, UnicodeError):
+                cached = []
+            _MOVE_CACHE[key] = cached
+        rows += cached
+    return rows
+
+
+def path_key(text: str) -> str:
+    return "/".join(name_key(part) for part in text.split("/") if part)
+
+
+MAX_MOVE_STEPS = 400  # places looked at while following one path through the move lists
+
+
+def follow_moves(pace: Path, written: str):
+    """The place now of a path moved since it was written, by the move lists, each move followed in turn; None when no
+    row moved it, or it leads nowhere. A folder's row moves everything in it. Where rows disagree, as after a move was
+    undone and made again, the row naming the longest part of the path is tried first, and a later row before an
+    earlier one; a way that leads nowhere is left for the next. A place a move leads to that is gone is also looked for
+    through folders renamed or numbered since, as numbered_path describes."""
+    index: dict = {}
+    for old, new, action in move_rows(pace):
+        if action in MOVE_ACTIONS:
+            index.setdefault(path_key(old), []).insert(0, new)  # a later row before an earlier one
+    if not index:
+        return None
+    start = written.strip("/")
+    seen, looked = {path_key(start)}, [0]
+
+    def onward(current: str, depth: int):
+        parts = current.split("/")
+        for cut in range(len(parts), 0, -1):  # the longest part of the path a row names first
+            for new in index.get(path_key("/".join(parts[:cut])), ()):
+                hit = "/".join([new] + parts[cut:])
+                key = path_key(hit)
+                if key in seen:
+                    continue
+                seen.add(key)
+                looked[0] += 1
+                if looked[0] > MAX_MOVE_STEPS:
+                    return None
+                if os.path.lexists(pace / hit):
+                    return hit
+                if hit.split("/", 1)[0] == PROJECTS_DIR:
+                    numbered = numbered_path(pace, Path(hit))
+                    if numbered is not None:
+                        return numbered.as_posix()
+                if depth < 20:
+                    found = onward(hit, depth + 1)
+                    if found:
+                        return found
+        return None
+
+    return onward(start, 0)
+
+
+def is_project_folder(pace: Path, folder: Path) -> bool:
+    """Whether a folder in 1 Projects/ is a project's: it holds a Pace project.md, or Project info/ has one for it."""
+    if (folder / PROJECT_FILE).is_file():
+        return True
+    try:
+        inside = folder.relative_to(pace / PROJECTS_DIR)
+    except ValueError:
+        return False
+    return bool(inside.parts) and (pace / INFO_DIR / inside / PROJECT_FILE).is_file()
+
+
+def fingerprint_in_project(pace: Path, path: Path, fingerprint: str):
+    """The one file with this name and fingerprint in the folder of the project a path in 1 Projects/ names, outside
+    the folders of the projects inside it. None when the path no longer leads to a project's folder, when a numbered
+    folder on the path below that project is gone, since it may have been another project, or when there is not
+    exactly one. A record is never followed into another project's copy."""
+    fingerprint = fingerprint.strip().lower().removeprefix("sha256:")
+    if not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        return None
+    parts = path.parts
+    project, gone = None, False
+    for cut in range(2, len(parts)):  # each folder on the path below 1 Projects/
+        name = parts[cut - 1]
+        if not gone:
+            prefix = Path(*parts[:cut])
+            now = prefix if (pace / prefix).is_dir() else numbered_path(pace, prefix)
+            if now is not None and (pace / now).is_dir():
+                if is_project_folder(pace, pace / now):
+                    project = now
+                continue
+            gone = True
+        if folder_number(name)[0] is not None and not is_working_dir(name):
+            return None  # a numbered folder on the path is gone: it may have been another project
+    if project is None:
+        return None
+    matches, looked = [], 0
+    for current, dirs, files in os.walk(pace / project):
+        here = Path(current)
+        dirs[:] = [folder for folder in dirs if not folder.startswith(".") and not is_project_folder(pace, here / folder)]
+        for file in files:
+            if name_key(file) != name_key(path.name):
+                continue
+            try:
+                if sha256((here / file).read_bytes()) == fingerprint:
+                    matches.append(here / file)
+            except OSError:
+                continue
+        looked += len(files) + 1
+        if looked > MAX_FINGERPRINT_FILES or len(matches) > 1:
+            break
+    return matches[0] if len(matches) == 1 else None
+
+
+def followed_path(pace: Path, recorded: str, fingerprint: str = "") -> tuple:
+    """(path, how) for a path a record wrote, from the Pace folder: where its file is now, and how it was found. Records
+    are never rewritten, so a path leads to its file however the folders have changed since:
+
+    - "as written": the file is there;
+    - "renamed": Projects/ became 1 Projects/ in 3.11.0, and from 3.16.0 a project folder or its Documents/ may have
+      gained a number, as numbered_path describes;
+    - "move list": a move list says where it went, as move_rows describes;
+    - "documents": from 3.22.0 a project keeps its files in its own folder, so Documents/ or 01. Documents/ inside a
+      project is dropped from the path;
+    - "final to archive": a copy in Final/ that a later version replaced is in the archive beside Final/;
+    - "fingerprint": the one file with the same name and the fingerprint the record holds in the folder of the
+      project the path names, as fingerprint_in_project describes, never in another project's;
+    - "nowhere": none of these found it, and the path is as written.
+    An absolute path is used as written."""
     path = Path(recorded)
-    if not path.is_absolute() and path.parts and path.parts[0] in RENAMED_FOLDERS and not (pace / path).exists():
+    if path.is_absolute():
+        return path.resolve(), "as written"
+    if path.parts and path.parts[0] in RENAMED_FOLDERS and not (pace / path).exists():
         path = Path(RENAMED_FOLDERS[path.parts[0]], *path.parts[1:])
-    if not path.is_absolute() and path.parts[:1] == (PROJECTS_DIR,) and not (pace / path).exists():
-        path = numbered_path(pace, path) or path
-    return (pace / path).resolve()
+    if (pace / path).exists():
+        return (pace / path).resolve(), "as written" if Path(recorded) == path else "renamed"
+    in_projects = path.parts[:1] == (PROJECTS_DIR,)
+
+    def by_name(candidate: Path):
+        if (pace / candidate).exists():
+            return candidate
+        if candidate.parts[:1] == (PROJECTS_DIR,):
+            return numbered_path(pace, candidate)
+        return None
+
+    if in_projects:
+        numbered = numbered_path(pace, path)
+        if numbered is not None:
+            return (pace / numbered).resolve(), "renamed"
+    moved = follow_moves(pace, path.as_posix())
+    if moved:
+        return (pace / moved).resolve(), "move list"
+    tried = [path]
+    if in_projects:
+        for index, part in enumerate(path.parts):
+            if index >= 2 and is_working_dir(part):
+                lifted = Path(*path.parts[:index], *path.parts[index + 1:])
+                tried.append(lifted)
+                found = by_name(lifted)
+                if found is not None:
+                    return (pace / found).resolve(), "documents"
+                moved = follow_moves(pace, lifted.as_posix())
+                if moved:
+                    return (pace / moved).resolve(), "move list"
+        for candidate in list(tried):
+            parts = candidate.parts
+            for index in range(1, len(parts) - 1):
+                if name_key(parts[index]) != name_key(FINAL_DIR):
+                    continue
+                around = by_name(Path(*parts[:index])) if index > 1 else Path(PROJECTS_DIR)
+                if around is None:
+                    continue
+                try:
+                    with os.scandir(pace / around) as entries:
+                        archives = sorted(entry.name for entry in entries if entry.is_dir() and is_archive_dir(entry.name))
+                except OSError:
+                    archives = []
+                for archive in archives:
+                    if (pace / around / archive / Path(*parts[index + 1:])).exists():
+                        return (pace / around / archive / Path(*parts[index + 1:])).resolve(), "final to archive"
+    if fingerprint and path.name and in_projects:
+        found = fingerprint_in_project(pace, path, fingerprint)
+        if found is not None:
+            return found.resolve(), "fingerprint"
+    return (pace / path).resolve(), "nowhere"
 
 
 def folder_number(name: str) -> tuple:
@@ -2087,31 +2663,48 @@ def documents_like(name: str) -> bool:
 
 
 def working_dir(project: Path) -> Path:
-    """A project's Documents folder: 01. Documents/, or Documents/ in a project not numbered yet. When it has none, the
-    one a new project gets."""
+    """Where a project's own files are. From 3.22.0 that is the project's own folder; a project not moved over yet keeps
+    them in its 01. Documents/, or Documents/ if it is not numbered yet."""
     try:
         with os.scandir(project) as entries:
             names = sorted(entry.name for entry in entries if is_working_dir(entry.name) and entry.is_dir())
     except OSError:
         names = []
     chosen = [name for name in names if folder_number(name)[0] is not None] or names
-    return project / (chosen[0] if chosen else numbered_name(DOCUMENTS_NUMBER, WORKING_DIR))
+    return project / chosen[0] if chosen else project
 
 
-def free_numbers(level: Path, in_project: bool, here=None):
+def info_mirror(pace: Path, folder: Path) -> Path:
+    """The folder in Project info/ with the same name and place as a folder in 1 Projects/."""
+    return pace / INFO_DIR / folder.relative_to(pace / PROJECTS_DIR)
+
+
+def info_level(pace: Path, entry: dict) -> Path:
+    """Where the folders in Project info/ of the projects inside this one go: in its own folder there, or, for a project
+    not moved over yet, the folder there with the same name and place as its folder in 1 Projects/."""
+    return pace / entry["info"] if entry.get("layout") == "info" else info_mirror(pace, pace / entry["folder"])
+
+
+def free_numbers(level: Path, in_project: bool, here=None, projects_here=None, also_used=()):
     """The numbers new project folders here can take, in order: those after the highest number a project folder here
-    has (and after 01, Documents/, in a project), then, once those run out, the ones below it, never one a folder here
-    already starts with, up to 99. So a folder of the owner's own, such as 99. Archive, keeps its number and holds no
-    one back. Raises OSError when the folder cannot be listed."""
+    has (and after 01, which a project keeps for the Documents/ it had before 3.22.0), then, once those run out, the ones
+    below it, never one a folder here already starts with, nor one in also_used, such as one a folder in the matching
+    place in Project info/ starts with, up to 99. So a folder of the owner's own, such as 99. Archive, keeps its number
+    and holds no one back. projects_here names the project folders here, as the scan found them; without it, a folder
+    holding Pace project.md is one. Raises OSError when the folder cannot be listed."""
     if here is None:
         with os.scandir(level) as entries:
             here = [(entry.name, entry.is_dir()) for entry in entries]
-    used, projects = set(), [DOCUMENTS_NUMBER] if in_project else []
+    used, projects = set(also_used), [DOCUMENTS_NUMBER] if in_project else []
+    known = {name_key(name) for name in projects_here or ()}
     for name, is_dir in here:
         number = folder_number(name)[0]
         if number is None or not is_dir:
             continue
         used.add(number)
+        if name_key(name) in known:
+            projects.append(number)
+            continue
         try:
             if (level / name / PROJECT_FILE).exists():
                 projects.append(number)
@@ -2122,16 +2715,32 @@ def free_numbers(level: Path, in_project: bool, here=None):
             [number for number in range(lowest, highest) if number not in used])
 
 
-def next_number(level: Path, in_project: bool):
+def next_number(level: Path, in_project: bool, projects_here=None, also_used=()):
     """The number a new project folder here gets, or None when none is left. Raises OSError when it cannot be listed."""
-    numbers = free_numbers(level, in_project)
+    numbers = free_numbers(level, in_project, projects_here=projects_here, also_used=also_used)
     return numbers[0] if numbers else None
 
 
+def numbers_in(folder: Path) -> set:
+    """The numbers the folders in a folder start with; none when it is not there or cannot be listed."""
+    try:
+        with os.scandir(folder) as entries:
+            return {folder_number(entry.name)[0] for entry in entries if entry.is_dir()} - {None}
+    except OSError:
+        return set()
+
+
+def projects_at(pace: Path, projects: list, level: Path) -> set:
+    """The names of the project folders directly in a folder of 1 Projects/, as the scan found them."""
+    where = rel(pace, level)
+    return {Path(entry["folder"]).name for entry in projects if Path(entry["folder"]).parent.as_posix() == where}
+
+
 def redirected(pace: Path, folder: Path) -> bool:
-    """True when a folder is reached through a link or junction below 1 Projects/, or is not inside it at all: renaming
-    it there would rename something else, or something outside Pace. 1 Projects/ itself may be a link."""
-    base = pace / PROJECTS_DIR
+    """True when a folder is reached through a link or junction below 1 Projects/ (or Project info/, for a folder there),
+    or is not inside either at all: renaming it there would rename something else, or something outside Pace. 1 Projects/
+    itself may be a link."""
+    base = pace / (INFO_DIR if folder.parts[len(pace.parts):len(pace.parts) + 1] == (INFO_DIR,) else PROJECTS_DIR)
     try:
         real = os.path.normcase(os.path.realpath(folder))
         expected = os.path.normcase(os.path.join(os.path.realpath(base), *folder.relative_to(base).parts))
@@ -2162,17 +2771,22 @@ def numbered_path(pace: Path, path: Path):
     folder there is empty, as when OneDrive makes one again under an old name: never in place of a project folder, or
     of a folder of the owner's own that holds anything.
 
+    A project's folder renamed by hand is followed as the record tool finds it, while its folder in Project info/
+    still has the name as written: beside where it was, the one folder with its number, or else the one with its name
+    under another number, that is no other project's folder.
+
     Names are all a path holds, so this cannot tell apart two folders that have had the same name: a path written
     before numbering can lead to another project of the same name made since its own was renamed, moved or deleted.
-    A number changed or taken off by hand is not followed, and a confirmation of a file in such a folder reads as not
-    checked.
+    Any other number changed or taken off by hand is not followed, and a confirmation of a file in such a folder reads
+    as not checked.
     """
     parts = path.parts
 
     def is_project(folder: Path) -> bool:
+        """A project folder: one holding Pace project.md, or one with the same name and place in Project info/ holding it."""
         try:
-            return (folder / PROJECT_FILE).is_file()
-        except OSError:
+            return (folder / PROJECT_FILE).is_file() or (info_mirror(pace, folder) / PROJECT_FILE).is_file()
+        except (OSError, ValueError):
             return False
 
     def ways(here: Path, part: str) -> list:
@@ -2199,7 +2813,27 @@ def numbered_path(pace: Path, path: Path):
         else:
             projects = [name for name in since if is_project(here / name)]
             fits = projects or ([] if there else since)
+        if not found and not fits:
+            fits = renamed_by_hand(here, part, names)
         return found + fits if len(fits) == 1 else found
+
+    def renamed_by_hand(here: Path, part: str, names: dict) -> list:
+        """The folder a project's folder was renamed to by hand, as scan_projects finds it: its folder in Project info/
+        still has the name as written, and beside where it was, one folder has its number, or else its name under
+        another number, and is no other project's folder, archive or Documents folder."""
+        try:
+            if not (info_mirror(pace, here / part) / PROJECT_FILE).is_file():
+                return []
+        except (OSError, ValueError):
+            return []
+        number, plain = folder_number(part)
+        pool = [name for name, is_dir in names.items() if is_dir and name != part and not name.startswith(".")
+                and not is_archive_dir(name) and not is_working_dir(name) and not is_project(here / name)]
+        by_number = [name for name in pool if number is not None and folder_number(name)[0] == number]
+        by_name = [name for name in pool if name_key(plain_name(name)) == name_key(plain)
+                   and folder_number(name)[0] != number]
+        fits = by_number or by_name
+        return fits if len(fits) == 1 else []
 
     led_nowhere: set = set()
 
@@ -2302,7 +2936,8 @@ def old_folder_names(pace: Path) -> str:
 
 
 def confirmation_file(pace: Path, recorded: str) -> Path:
-    # A recorded relative path always starts from the Pace folder.
+    # A recorded relative path always starts from the Pace folder. An act's file is never looked for by its fingerprint:
+    # a copy with the same bytes elsewhere, such as one OneDrive made again, is not the file the owner confirmed.
     return recorded_path(pace, recorded)
 
 
@@ -2475,12 +3110,13 @@ BAD_FOLDER = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 # Windows tools stop at about 260.
 EXCEL_PATH_LIMIT = 218
 WINDOWS_PATH_LIMIT = 260  # MAX_PATH, which counts the null ending a path: 260 characters or more is too long
-ROOM_FOR_FILES = 100   # a folder in 01. Documents/, Archive/ and a long dated file name
+ROOM_FOR_FILES = 100   # two folders and a long dated file name, such as Final/2026-12-04 <name> v3.xlsx
 TYPICAL_ROOT = 60      # a Pace folder in OneDrive, such as C:\Users\<name>\OneDrive - <Company>\PACE\
 
 
 def path_room(pace: Path, folder: Path) -> int:
-    """Characters left for folders and file names inside a project's Documents/ before Excel's limit.
+    """Characters left for folders and file names inside a project's folder (inside its Documents/, for a project not
+    moved over yet) before Excel's limit.
 
     The Pace folder's own place counts at no less than a typical OneDrive place, since the computer
     the files are opened on may not be this one."""
@@ -2498,7 +3134,68 @@ def path_note(pace: Path, folder: Path) -> tuple:
     return room, (f" Long path: inside {working_dir(folder).name}/ there is room for about {max(room, 0)} more characters "
                   f"of folder and file names before Excel's {EXCEL_PATH_LIMIT}-character path limit, counting a Pace folder "
                   "kept in OneDrive. A shorter folder name here, or on a project above it, leaves more room; a project "
-                  "folder can be renamed at any time, keeping its number, since its id does not change.")
+                  "can be renamed at any time with project-move, keeping its number, since its id does not change.")
+
+
+def name_problem(name: str) -> str:
+    """Why a name cannot be a project folder's, or ""."""
+    if not name or BAD_FOLDER.search(name) or name.endswith((".", " ")) or name.startswith("."):
+        return f"{name!r} cannot be used as a project folder's name."
+    if documents_like(name) or is_archive_dir(name) or name_key(name) in (name_key(FINAL_DIR), name_key(SOURCES_DIR)):
+        return (f"{name!r} cannot be a project's name: a folder named {ARCHIVE_DIR}, numbered or not, is the archive of "
+                f"the folder it is in, and {FINAL_DIR}, {SOURCES_DIR} and Documents are a project's own folders.")
+    if folder_number(name)[0] is not None:
+        return (f"{name!r} starts as a numbered folder does, with two digits, a full stop and a space, so they would be "
+                f"read as its number. Give the name without a number, such as {plain_name(name)!r}: the folder is "
+                f"numbered for it. If the digits are part of the name, write it another way, such as "
+                f"{name[:2] + ' ' + name[4:]!r}.")
+    return ""
+
+
+def folder_name_problem(name: str) -> str:
+    """Why a name cannot be a folder made with a project, or ""."""
+    if not name or BAD_FOLDER.search(name) or name.endswith((".", " ")) or name in (".", "..") or name.startswith("."):
+        return f"{name!r} cannot be used as a folder name inside the project's folder"
+    if is_archive_dir(name) or name_key(name) == name_key(FINAL_DIR):
+        which = FINAL_DIR if name_key(name) == name_key(FINAL_DIR) else ARCHIVE_DIR
+        return (f"{which}/ is not made with a project: {FINAL_DIR}/ appears when a version first goes out, and "
+                f"{ARCHIVE_DIR}/ when one is replaced, as keep-version does")
+    if documents_like(name):
+        return (f"{name}/ is not made: from release 3.22.0 a project keeps its files in its own folder, so it has no "
+                "Documents folder")
+    if folder_number(name)[0] is not None:
+        return (f"{name!r} starts as a numbered folder does, and a numbered folder inside a project is a project inside "
+                "it: make that with project-new and --parent, or give the folder a name with no number")
+    return ""
+
+
+def add_moves(pace: Path, rows: list) -> str:
+    """Add rows to Project info/Moves.csv, making it with its header when it is new, so a path a record wrote is followed
+    to the new place. Returns "" or why it could not be written."""
+    import csv
+    path = pace / INFO_DIR / MOVES_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = not path.exists()
+        with open(path, "a", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle, lineterminator="\n")
+            if new:
+                writer.writerow(MOVES_HEADER)
+            for row in rows:
+                writer.writerow([str(row.get(key, "")) for key in MOVES_HEADER])
+    except OSError as error:
+        return f"{rel(pace, path)} could not be written ({error})"
+    return ""
+
+
+def move_row(pace: Path, step: str, unit: str, action: str, old: Path, new: Path, flag: str = "", size="", digest="") -> dict:
+    return {"step": step, "unit": unit, "action": action, "old_path": rel(pace, old), "new_path": rel(pace, new),
+            "size": size, "sha256": digest, "done_at": local_text(now_utc()), "flag": flag}
+
+
+def project_fields(pid: str, parent: str, by: str, created: str = "") -> dict:
+    return {"format": [PROJECT_FORMAT], "id": [pid], "parent": [parent], "created": [created or local_text(now_utc())],
+            "by": [tidy_value(by)]}
 
 
 def cmd_project_new(args) -> tuple:
@@ -2506,52 +3203,54 @@ def cmd_project_new(args) -> tuple:
     pid, parent, name = args.id, args.parent or NO_PROJECT, (args.name or "").strip()
     if not valid_project_id(pid):
         return result("not-saved", f"Not saved: {pid!r} is not a usable project id (lowercase letters, digits and single hyphens, up to {MAX_ID} characters, not 'none').", False)
-    if (not name or BAD_FOLDER.search(name) or name.endswith((".", " ")) or name.startswith(".")
-            or documents_like(name)):
-        return result("not-saved", f"Not saved: {name!r} cannot be used as a folder name.", False)
-    if folder_number(name)[0] is not None:
-        return result("not-saved", f"Not saved: {name!r} starts as a numbered folder does, with two digits, a full stop and "
-                      f"a space, so they would be read as its number. Give the name without a number, such as "
-                      f"{plain_name(name)!r}: the folder is numbered for it. If the digits are part of the name, write it "
-                      f"another way, such as {name[:2] + ' ' + name[4:]!r}. Nothing was created.", False)
+    problem = name_problem(name)
+    if problem:
+        return result("not-saved", f"Not saved: {problem} Nothing was created.", False)
     if not args.by:
         return result("not-saved", "Not saved: --by (who is creating the project) is needed.", False)
     folders, seen = [], set()
     for given in args.folder or []:
         folder_name = (given or "").strip()
-        if not folder_name or BAD_FOLDER.search(folder_name) or folder_name.endswith((".", " ")) or folder_name in (".", ".."):
-            return result("not-saved", f"Not saved: {folder_name!r} cannot be used as a folder name inside the project's Documents folder. Nothing was created.", False)
-        if folder_name.casefold() == ARCHIVE_DIR.casefold():
-            return result("not-saved", f"Not saved: {ARCHIVE_DIR}/ is not made with a project. It appears beside a working file when its "
-                                       "first version goes out. Nothing was created.", False)
-        if folder_name.casefold() in seen:
+        problem = folder_name_problem(folder_name)
+        if problem:
+            return result("not-saved", f"Not saved: {problem}. Nothing was created.", False)
+        if name_key(folder_name) in seen:
             return result("not-saved", f"Not saved: the folder {folder_name!r} is named twice. Nothing was created.", False)
-        seen.add(folder_name.casefold())
+        seen.add(name_key(folder_name))
         folders.append(folder_name)
     base = pace / PROJECTS_DIR
     if not base.is_dir() or (pace / "Projects").is_dir() and has_content(pace / "Projects"):
         # A project kept in an old-named folder is not read, so a new one could take its id.
         where = f"{PROJECTS_DIR}/ was not found in {pace}." if not base.is_dir() else "projects may still be kept under an old name."
         return result("not-saved", f"Not saved: {where}{old_folder_names(pace)}", False)
+    if (pace / INFO_DIR).exists() and not (pace / INFO_DIR).is_dir():
+        return result("not-saved", f"Not saved: {INFO_DIR} in this Pace folder is a file, not a folder: ask the owner to move "
+                      "it aside. Nothing was created.", False)
     projects, issues, _ = scan_projects(pace)
     by_id = {}
     for entry in projects:
         by_id.setdefault(entry["id"], []).append(entry)
     if parent == NO_PROJECT:
-        level, whose = base, "with no parent"
+        level, info_here, whose = base, pace / INFO_DIR, "with no parent"
     else:
         parents = by_id.get(parent, [])
         if len(parents) != 1:
-            return result("not-saved", f"Not saved: parent {parent} {'is not defined' if not parents else 'is defined more than once'} under {PROJECTS_DIR}/.", False)
-        level, whose = pace / parents[0]["folder"], f"of {parents[0]['name']}"
+            return result("not-saved", f"Not saved: parent {parent} {'is not defined' if not parents else 'is defined more than once'} under {PROJECTS_DIR}/ or {INFO_DIR}/.", False)
+        above = parents[0]
+        if not above["folder_found"]:
+            return result("not-saved", f"Not saved: the folder of parent {parent} was not found in {PROJECTS_DIR}/; its "
+                          f"pages are in {above['info']}/. Find its folder first: relink preview shows the folders it "
+                          "could be. Nothing was created.", False, parent=parent)
+        level, info_here, whose = pace / above["folder"], info_level(pace, above), f"of {above['name']}"
     # The folder is numbered after the others beside it. A folder already there with this name, numbered or not, is
     # used instead: this project when the command is repeated, or a folder the owner is making a project of.
     key = name_key(name)
+    known_here = projects_at(pace, projects, level)
     try:
         with os.scandir(level) as entries:
             same = [entry.name for entry in entries if (name_key(entry.name) == key or (
                 folder_number(entry.name)[0] is not None and name_key(plain_name(entry.name)) == key)) and entry.is_dir()]
-        number = next_number(level, parent != NO_PROJECT)
+        number = next_number(level, parent != NO_PROJECT, projects_here=known_here, also_used=numbers_in(info_here))
     except OSError as error:
         return result("not-saved", f"Not saved: {rel(pace, level)}/ could not be read ({error}). Nothing was created.", False)
     if len(same) > 1:
@@ -2561,12 +3260,12 @@ def cmd_project_new(args) -> tuple:
     # would look the same on every page, and the new folder could get its old number, leading the paths recorded for it
     # into the new one. Only a folder beside that is already a project, this one or another, is left to the checks below:
     # a folder of the owner's own, or one left empty where the other was, is not.
-    if not (same and holds_project(level / same[0])):
+    if not (same and (holds_project(level / same[0]) or same[0] in known_here)):
         twins = [entry for entry in projects if (entry["parent"] or NO_PROJECT) == parent and entry["id"] != pid
                  and name_key(entry["name"]) == key]
         if twins:
             named = ", ".join(f"{entry['folder']} (id {entry['id']})" for entry in twins)
-            beside = (f" {rel(pace, level / same[0])}/ has that name too, with no {PROJECT_FILE}: ask the owner what it is."
+            beside = (f" {rel(pace, level / same[0])}/ has that name too, and is not a project: ask the owner what it is."
                       if same else "")
             return result("not-saved", f"Not saved: another project {whose} is already named {twins[0]['name']}: {named}. "
                           "Pages would show the two alike, and the new folder could get the other's old number, so paths "
@@ -2575,8 +3274,8 @@ def cmd_project_new(args) -> tuple:
                           "created.", False, same_name=[entry["folder"] for entry in twins])
     # A project in a folder the scan could not read was not checked for, by id or by name.
     unread = sorted({issue["folder"] for issue in issues if issue["type"] in PROJECTS_NOT_READ and issue.get("folder")})
-    unread_note = (f" Not all of {PROJECTS_DIR}/ could be checked, such as {unread[0]}/, so a project there with this "
-                   "id or name may have been missed." if unread else "")
+    unread_note = (f" Not all of {PROJECTS_DIR}/ and {INFO_DIR}/ could be checked, such as {unread[0]}/, so a project "
+                   "there with this id or name may have been missed." if unread else "")
     if not same and number is None:
         return result("not-saved", f"Not saved: every number from 01 to {HIGHEST_NUMBER} is taken in {rel(pace, level)}/. "
                       "Ask the owner which project this one belongs inside, and make it there with --parent; or free a "
@@ -2584,67 +3283,78 @@ def cmd_project_new(args) -> tuple:
                       "project. Nothing was created.", False)
     folder = level / (same[0] if same else numbered_name(number, name))
     where = rel(pace, folder)
-    id_path = folder / PROJECT_FILE
-    if id_path.exists():
-        try:
-            fields, _, _ = parse(read_back(id_path))
-        except OSError as error:
-            return result("placed-not-confirmed", f"Not confirmed: {where}/{PROJECT_FILE} exists but could not be read ({error}).", False)
-        if fields and one(fields, "format") == PROJECT_FORMAT and one(fields, "id") == pid and one(fields, "parent") == parent:
+    info = info_here / folder.name
+    info_where = rel(pace, info)
+    id_path = info / PROJECT_FILE
+    for entry in [entry for entry in projects if entry["folder"] == where and entry["folder_found"]]:
+        if entry["id"] == pid and (entry["parent"] or NO_PROJECT) == parent:
             room, note = path_note(pace, folder)
+            pages = f" Its {PROJECT_FILE} is in {entry['info']}/." if entry["info"] != where else ""
             if not folders:
-                return result("already-saved", f"Already saved: {where} is project {pid}. Nothing new was written.{note}", True,
-                              id=pid, folder=where, path_room=room)
+                return result("already-saved", f"Already saved: {where} is project {pid}.{pages} Nothing new was "
+                              f"written.{note}", True, id=pid, folder=where, info=entry["info"], path_room=room)
             made, missed = make_project_folders(folder, folders)
-            return result("already-saved", f"Already saved: {where} is project {pid}; its project file was not written again. "
-                          + folders_message(where, made, missed, folder) + note, not missed, id=pid, folder=where, folders=made,
-                          path_room=room, **({"folders_not_made": missed} if missed else {}))
-        return result("conflict", f"Conflict: {where} already has a different project identity. Nothing was overwritten.", False, folder=where)
+            return result("already-saved", f"Already saved: {where} is project {pid}; its project file was not written "
+                          "again. " + folders_message(where, made, missed, folder) + note, not missed, id=pid,
+                          folder=where, info=entry["info"], folders=made, path_room=room,
+                          **({"folders_not_made": missed} if missed else {}))
+        return result("conflict", f"Conflict: {where} is already the folder of project {entry['id']}. Nothing was "
+                      "overwritten.", False, folder=where)
+    for path in (folder / PROJECT_FILE, id_path):
+        if os.path.lexists(path):
+            return result("conflict", f"Conflict: {rel(pace, path)} is already there, and is not this project. Nothing "
+                          "was overwritten; run the health check, which says what it is.", False, folder=where)
     if pid in by_id:
         used = ", ".join(entry["folder"] for entry in by_id[pid])
         return result("not-saved", f"Not saved: project id {pid} is already used by {used}.", False, id=pid)
-    fields = {"format": [PROJECT_FORMAT], "id": [pid], "parent": [parent],
-              "created": [local_text(now_utc())], "by": [tidy_value(args.by)]}
+    fields = project_fields(pid, parent, args.by)
     purpose = tidy_body(args.purpose or "")
     data = render(fields, purpose, PROJECT_ORDER)
     unreadable = header_problems(fields) or read_back_problems(data, fields, purpose)
     if unreadable:
-        return result("not-saved", f"Not saved: {where}/{PROJECT_FILE} would not read back as written ({'; '.join(unreadable)}). Nothing was created.",
+        return result("not-saved", f"Not saved: {info_where}/{PROJECT_FILE} would not read back as written ({'; '.join(unreadable)}). Nothing was created.",
                       False, problems=unreadable)
     try:
         folder.mkdir(parents=False, exist_ok=True)
-        working_dir(folder).mkdir(exist_ok=True)
+        info.mkdir(parents=True, exist_ok=True)
         # Record/ shows whether this Pace folder keeps temporary files; the new folder cannot.
         outcome = place_new(id_path, data, direct=holds_temp_file(pace / RECORD_DIR))
     except PartialPlacement as error:
-        return result("placed-not-confirmed", f"Not confirmed: {where}/{PROJECT_FILE} was created but writing it failed ({error}).", False)
+        return result("placed-not-confirmed", f"Not confirmed: {info_where}/{PROJECT_FILE} was created but writing it failed ({error}).", False)
     except OSError as error:
-        return result("not-saved", f"Not saved: could not create {where} ({error}).", False)
+        return result("not-saved", f"Not saved: could not create {where} and {info_where} ({error}).", False)
     if outcome == "exists":
-        return result("conflict", f"Conflict: {where}/{PROJECT_FILE} appeared while saving. Nothing was overwritten; check it before relying on it.", False, folder=where)
+        return result("conflict", f"Conflict: {info_where}/{PROJECT_FILE} appeared while saving. Nothing was overwritten; check it before relying on it.", False, folder=where)
     try:
         back = read_back(id_path)
     except OSError as error:
-        return result("placed-not-confirmed", f"Placed {where}/{PROJECT_FILE} but could not read it back ({error}).", False, id=pid, folder=where)
+        return result("placed-not-confirmed", f"Placed {info_where}/{PROJECT_FILE} but could not read it back ({error}).", False, id=pid, folder=where)
     if back != data or read_back_problems(back, fields, purpose):
-        return result("placed-not-confirmed", f"Placed {where}/{PROJECT_FILE} but it did not read back the same.", False, id=pid, folder=where)
-    clash = [entry["folder"] for entry in scan_projects(pace)[0] if entry["id"] == pid and entry["folder"] != where]
+        return result("placed-not-confirmed", f"Placed {info_where}/{PROJECT_FILE} but it did not read back the same.", False, id=pid, folder=where)
+    after = [entry for entry in scan_projects(pace)[0] if entry["id"] == pid]
+    clash = [entry["folder"] for entry in after if entry["info"] != info_where]
     if clash:
         return result("conflict", f"Created {where}, but project id {pid} is now also used by {', '.join(clash)}. Ask the owner which to keep.",
                       False, id=pid, folder=where, placed=True)
+    if len(after) != 1 or after[0]["folder"] != where or not after[0]["folder_found"]:
+        return result("placed-not-confirmed", f"Placed {info_where}/{PROJECT_FILE}, but the project does not read back with "
+                      f"{where}/ as its folder. Run the health check before relying on it.", False, id=pid, folder=where,
+                      info=info_where)
     room, note = path_note(pace, folder)
     not_read = {"not_read": unread} if unread else {}
+    said = f"Saved and read back: project {pid} in {where}, with its {PROJECT_FILE} in {info_where}/."
     if not folders:
-        return result("saved", f"Saved and read back: project {pid} in {where} (with {working_dir(folder).name}/). {CLOUD_NOTE}{note}"
-                      f"{unread_note}", True, id=pid, folder=where, parent=parent, path_room=room, **not_read)
+        return result("saved", f"{said} {CLOUD_NOTE}{note}{unread_note}", True, id=pid, folder=where, info=info_where,
+                      parent=parent, path_room=room, **not_read)
     made, missed = make_project_folders(folder, folders)
-    return result("saved", f"Saved and read back: project {pid} in {where} (with {working_dir(folder).name}/). " + folders_message(where, made, missed, folder)
-                  + f" {CLOUD_NOTE}{note}{unread_note}", True, id=pid, folder=where, parent=parent, folders=made, path_room=room,
+    return result("saved", f"{said} " + folders_message(where, made, missed, folder) + f" {CLOUD_NOTE}{note}{unread_note}",
+                  True, id=pid, folder=where, info=info_where, parent=parent, folders=made, path_room=room,
                   **({"folders_not_made": missed} if missed else {}), **not_read)
 
 
 def make_project_folders(folder: Path, names: list) -> tuple:
-    """Make each named folder inside the project's Documents/ and check it is there. Returns (made, missed)."""
+    """Make each named folder in the project's folder (in its Documents/, for a project not moved over yet) and check it
+    is there. Returns (made, missed)."""
     made, missed = [], []
     documents = working_dir(folder)
     for name in names:
@@ -2659,22 +3369,590 @@ def make_project_folders(folder: Path, names: list) -> tuple:
 
 
 def folders_message(where: str, made: list, missed: list, folder: Path) -> str:
-    said, documents = [], working_dir(folder).name
+    said, documents = [], working_dir(folder)
+    inside = documents.name if documents != folder else "the project's folder"
     if made:
-        said.append(f"Folders inside {documents}/, each checked: {', '.join(name + '/' for name in made)}.")
+        said.append(f"Folders made in {inside}, each checked: {', '.join(name + '/' for name in made)}.")
     if missed:
-        said.append(f"Not made in {where}/{documents}/: {', '.join(missed)}. Make them by hand or try again.")
+        said.append(f"Not made in {rel(folder.parent, documents) if documents != folder else where}: "
+                    f"{', '.join(missed)}. Make them by hand or try again.")
     return " ".join(said)
 
 
 def cmd_projects(args) -> tuple:
     pace = pace_folder(args.pace)
     projects, issues, unlabelled = scan_projects(pace)
-    message = f"{len(projects)} project(s) found under {PROJECTS_DIR}/."
+    places = f"{PROJECTS_DIR}/ and {INFO_DIR}/" if (pace / INFO_DIR).is_dir() else f"{PROJECTS_DIR}/"
+    message = f"{len(projects)} project(s) found in {places}."
     if issues:
         message += f" {len(issues)} issue(s) need the owner's attention."
     return result("listed" if not issues else "issues", message, not issues,
                   projects=projects, issues=issues, folders_without_id=unlabelled)
+
+
+# ---------------------------------------------------------------- moving, joining up and keeping versions
+
+def one_project(projects: list, pid: str) -> tuple:
+    """(the project, "") or (None, why not)."""
+    mine = [entry for entry in projects if entry["id"] == pid]
+    if not mine:
+        return None, f"no project has the id {pid}"
+    if len(mine) > 1:
+        return None, f"project id {pid} is used by {len(mine)} folders; ask the owner which one it is first"
+    return mine[0], ""
+
+
+def save_change(pace: Path, pid: str, subject: str, origin: str, words: str, by: str, text: str, corrects: str = "") -> tuple:
+    """Save a change record for a project and read it back: (its request id, its file, "") or ("", "", why not)."""
+    request = make_request(pid)
+    fields = {"format": [RECORD_FORMAT], "request": [request], "created": [local_text(request_time(request))],
+              "project": [pid], "kind": ["change"], "subject": [subject], "from": [origin]}
+    if words:
+        fields["words"] = [tidy_value(words)]
+    if corrects:
+        fields["corrects"] = [corrects]
+    fields["by"] = [tidy_value(by)]
+    body = tidy_body(text)
+    problems = record_problems(fields, body, request)
+    if problems:
+        return "", "", "; ".join(problems)
+    saved, _ = save_record(pace, argparse.Namespace(not_a_duplicate=True, allow_unknown_project=True, pace_path=pace),
+                           fields, body)
+    if saved.get("status") != "saved":
+        return "", "", saved.get("message", "not saved")
+    return request, saved.get("file", ""), ""
+
+
+def replace_project_file(pace: Path, folder: Path, entry: dict, parent: str, by: str) -> str:
+    """Give a project that moved to another parent a Pace project.md naming that parent, keeping its id, its created time
+    and its purpose, and keep the one it had beside it, renamed with the day it stopped standing. A Pace project.md is
+    never edited: this one is replaced, as a new file, and the change record says why. Returns "" or what went wrong."""
+    current = folder / PROJECT_FILE
+    try:
+        fields, body, problems = parse(read_back(current))
+    except OSError as error:
+        return f"{rel(pace, current)} could not be read ({error})"
+    if fields is None:
+        return f"{rel(pace, current)} could not be read ({'; '.join(problems)})"
+    day = now_utc().astimezone().date().isoformat()
+    kept = folder / f"Pace project until {day}.md"
+    count = 2
+    while os.path.lexists(kept):
+        kept = folder / f"Pace project until {day} ({count}).md"
+        count += 1
+    new_fields = project_fields(one(fields, "id"), parent, by, one(fields, "created"))
+    data = render(new_fields, body, PROJECT_ORDER)
+    try:
+        rename_no_replace(current, kept)
+    except OSError as error:
+        return f"{rel(pace, current)} could not be set aside ({error})"
+    try:
+        outcome = place_new(current, data, direct=holds_temp_file(pace / RECORD_DIR))
+        if outcome == "exists" or read_back(current) != data:
+            return f"{rel(pace, current)} did not read back as written"
+    except OSError as error:
+        try:
+            rename_no_replace(kept, current)
+        except OSError:
+            pass
+        return f"{rel(pace, current)} could not be written ({error})"
+    return ""
+
+
+def where_for_children(pace: Path, projects: list, level: Path):
+    """(the project a folder of 1 Projects/ belongs to as a place for projects, its folder in Project info/ for them):
+    1 Projects/ itself, a project's folder, or an archive in either. (None, None) for any other folder."""
+    base = pace / PROJECTS_DIR
+    owner, inside_archive = level, None
+    if level != base and is_archive_dir(level.name):
+        owner, inside_archive = level.parent, level.name
+    if owner == base:
+        info = pace / INFO_DIR
+        found = {"id": NO_PROJECT}
+    else:
+        matches = [entry for entry in projects if entry["folder"] == rel(pace, owner) and entry["folder_found"]]
+        if len(matches) != 1:
+            return None, None
+        found, info = matches[0], info_level(pace, matches[0])
+    return found, (info / inside_archive if inside_archive else info)
+
+
+def cmd_project_move(args) -> tuple:
+    pace = pace_folder(args.pace)
+    pid = args.id
+    if sum(bool(way) for way in (args.name, args.parent, args.close)) != 1:
+        return result("not-moved", "Give one of --name (a new name, keeping its number), --parent (the id of the project "
+                      "it moves into) or --close (it moves into the archive of the project it is in). Nothing was moved.",
+                      False)
+    projects, issues, _ = scan_projects(pace)
+    entry, why = one_project(projects, pid)
+    if entry is None:
+        return result("not-moved", f"Not moved: {why}. Nothing was moved.", False)
+    if not entry["folder_found"]:
+        return result("not-moved", f"Not moved: the folder of project {pid} was not found in {PROJECTS_DIR}/; its pages are "
+                      f"in {entry['info']}/. relink preview shows the folders it could be. Nothing was moved.", False)
+    folder, info = pace / entry["folder"], pace / entry["info"]
+    inside = entry["layout"] == "inside"
+    parent_now = entry["parent"] or NO_PROJECT
+    new_parent = None
+    if args.name:
+        name = args.name.strip()
+        problem = name_problem(name)
+        if problem:
+            return result("not-moved", f"Not moved: {problem} Nothing was moved.", False)
+        number = folder_number(folder.name)[0]
+        new_name = numbered_name(number, name) if number is not None else name
+        twins = [other for other in projects if other["id"] != pid and (other["parent"] or NO_PROJECT) == parent_now
+                 and name_key(other["name"]) == name_key(name)]
+        if twins:
+            return result("not-moved", f"Not moved: another project with the same parent is already named {name}: "
+                          f"{twins[0]['folder']}. Give it a name of its own. Nothing was moved.", False)
+        target = folder.parent / new_name
+        target_info = target if inside else info.parent / new_name
+        verb = "renamed"
+    elif args.parent:
+        above, why = one_project(projects, args.parent)
+        if above is None or not above["folder_found"]:
+            return result("not-moved", f"Not moved: {why or 'the folder of project ' + args.parent + ' was not found'}. "
+                          "Nothing was moved.", False)
+        if above["id"] == pid or Path(above["folder"]).as_posix().startswith(entry["folder"] + "/"):
+            return result("not-moved", f"Not moved: {args.parent} is this project or inside it. Nothing was moved.", False)
+        if (entry["parent"] or NO_PROJECT) == args.parent:
+            return result("not-moved", f"Not moved: {pid} is already inside {args.parent}. Nothing was moved.", False)
+        twins = [other for other in projects if other["id"] != pid and (other["parent"] or NO_PROJECT) == args.parent
+                 and name_key(other["name"]) == name_key(entry["name"])]
+        if twins:
+            return result("not-moved", f"Not moved: {args.parent} already has a project named {entry['name']}: "
+                          f"{twins[0]['folder']}. Rename one of them first. Nothing was moved.", False)
+        level, info_here = pace / above["folder"], info_level(pace, above)
+        try:
+            number = next_number(level, True, projects_here=projects_at(pace, projects, level),
+                                 also_used=numbers_in(info_here))
+        except OSError as error:
+            return result("not-moved", f"Not moved: {rel(pace, level)}/ could not be read ({error}). Nothing was moved.", False)
+        if number is None:
+            return result("not-moved", f"Not moved: every number is taken in {rel(pace, level)}/. Nothing was moved.", False)
+        target = level / numbered_name(number, entry["name"])
+        target_info = target if inside else info_here / target.name
+        new_parent, verb = args.parent, "moved"
+    else:
+        around = folder.parent
+        if is_archive_dir(around.name):
+            return result("not-moved", f"Not moved: {entry['folder']}/ is already in an archive, so the project is closed. "
+                          "Nothing was moved.", False)
+        try:
+            with os.scandir(around) as entries:
+                archives = sorted(item.name for item in entries if item.is_dir() and is_archive_dir(item.name))
+        except OSError as error:
+            return result("not-moved", f"Not moved: {rel(pace, around)}/ could not be read ({error}). Nothing was moved.", False)
+        if len(archives) > 1:
+            return result("not-moved", f"Not moved: {rel(pace, around)}/ has {len(archives)} archives "
+                          f"({', '.join(name + '/' for name in archives)}); one is kept in each folder, so ask the owner "
+                          "which it is. Nothing was moved.", False)
+        archive = archives[0] if archives else ARCHIVE_DIR
+        target = around / archive / folder.name
+        info_around = info.parent if not inside else None
+        target_info = target if inside else info_around / archive / folder.name
+        verb = "closed"
+    where_now, where_new = rel(pace, folder), rel(pace, target)
+    sides = [(folder, target)] + ([] if inside else [(info, target_info)])
+    for _, new in sides:
+        if os.path.lexists(new):
+            return result("not-moved", f"Not moved: {rel(pace, new)} is already there, and nothing is moved over another "
+                          "folder. Nothing was moved.", False)
+    said = "; ".join(f"{rel(pace, old)}/ to {rel(pace, new)}/" for old, new in sides)
+    plan = (f"Project {pid} is {verb}: {said}." + (f" Its parent becomes {new_parent}: its {PROJECT_FILE} is replaced by one "
+            f"naming {new_parent}, and the one it had is kept beside it." if new_parent else ""))
+    if not args.go_ahead:
+        return result("preview", f"{plan} Nothing was moved. Anything that finds a file in the folder by its path stops "
+                      "finding it, such as links between workbooks, Power Query sources and pinned folders; records and "
+                      "Pace's tools still find their files. Close any file open from the folder and let OneDrive finish "
+                      "syncing, then, on the owner's yes in their own words, run this again with --go-ahead.", True,
+                      id=pid, moves=[{"from": rel(pace, old), "to": rel(pace, new)} for old, new in sides])
+    if not args.by:
+        return result("not-moved", "Not moved: --by (who is moving it) is needed. Nothing was moved.", False)
+    request, file, problem = save_change(pace, pid, f"Project {verb}", "owner", args.go_ahead, args.by,
+                                         f"On the owner's yes, {plan[0].lower() + plan[1:]} Paths recorded for files in the "
+                                         f"folder are followed to the new place through {INFO_DIR}/{MOVES_FILE}.")
+    if problem:
+        return result("not-moved", f"Not moved: the change record could not be saved first ({problem}). Nothing was moved.", False)
+    done = []
+    failed = ""
+    for old, new in sides:
+        try:
+            new.parent.mkdir(parents=True, exist_ok=True)
+            rename_no_replace(old, new)
+            done.append((old, new))
+        except OSError as error:
+            failed = f"{rel(pace, old)}/ could not be moved to {rel(pace, new)}/ ({error.strerror or error})"
+            break
+    if not failed and new_parent:
+        failed = replace_project_file(pace, target_info, entry, new_parent, args.by)
+    if failed:
+        undone = []
+        for old, new in reversed(done):
+            try:
+                rename_no_replace(new, old)
+                undone.append(rel(pace, old))
+            except OSError:
+                pass
+        left = [rel(pace, new) for old, new in done if rel(pace, old) not in undone]
+        text = (f"The move did not finish: {failed}. " + (f"Put back where it was: {', '.join(undone)}. " if undone else "")
+                + (f"Left at its new place, to look at by hand: {', '.join(left)}." if left else "Nothing is left moved."))
+        correction, _, problem = save_change(pace, pid, f"Project {verb}", "agent", "", args.by, text, corrects=request)
+        return result("not-moved" if not left else "partly-moved", f"{text} The change record was saved first: {file}." +
+                      (f" A correction saying what happened was saved: {correction}." if correction else
+                       f" A correction could not be saved ({problem}): tell the owner what happened."), False, record=request)
+    rows = [move_row(pace, request, where_now, "move-folder", old, new) for old, new in done]
+    problem = add_moves(pace, rows)
+    after, _ = one_project(scan_projects(pace)[0], pid)
+    checked = after is not None and after["folder"] == where_new and after["folder_found"]
+    message = (f"Project {pid} was {verb}: {said}. The change record was saved and read back first: {file}." +
+               ("" if checked else " The project does not read back at its new place: run the health check.") +
+               (f" The move list could not be added to ({problem}), so paths recorded for its files may not be followed."
+                if problem else f" {INFO_DIR}/{MOVES_FILE} lists the move, so paths recorded for its files are followed."))
+    return result("moved" if checked and not problem else "moved-not-checked", f"{message} {CLOUD_NOTE}", checked and not problem,
+                  id=pid, folder=where_new, info=rel(pace, target_info), record=request)
+
+
+def relink_plan(pace: Path) -> dict:
+    projects, issues, unlabelled = scan_projects(pace)
+    renames = []
+    for entry in projects:
+        if entry["layout"] == "info" and entry["found"] in ("number", "name"):
+            info = pace / entry["info"]
+            renames.append({"id": entry["id"], "folder": entry["folder"], "info": entry["info"],
+                            "to": rel(pace, info.parent / Path(entry["folder"]).name), "found_by": entry["found"]})
+    spare = [where for where in unlabelled if folder_number(Path(where).name)[0] is not None]
+    lost, pairs = [], []
+    for entry in projects:
+        if entry["folder_found"]:
+            continue
+        lost.append({"id": entry["id"], "name": entry["name"], "expected": entry["folder"], "info": entry["info"]})
+        same = [where for where in spare if name_key(plain_name(Path(where).name)) == name_key(entry["name"])]
+        if len(same) == 1:
+            pairs.append({"id": entry["id"], "folder": same[0], "why": "it has the project's name"})
+    return {"renames": renames, "pairs": pairs, "lost": lost, "spare": spare, "projects": projects}
+
+
+def cmd_relink_preview(args) -> tuple:
+    pace = pace_folder(args.pace)
+    plan = relink_plan(pace)
+    said = []
+    if plan["renames"]:
+        said.append(f"{len(plan['renames'])} project folder(s) were renamed by hand and are found by their number or "
+                    f"name; their folders in {INFO_DIR}/ can take the same names: " +
+                    "; ".join(f"{item['info']}/ to {Path(item['to']).name}/ (project {item['id']})"
+                              for item in plan["renames"][:10]) + ".")
+    if plan["pairs"]:
+        said.append(f"{len(plan['pairs'])} project(s) with no folder found could be joined to a numbered folder with "
+                    "nothing matching it: " + "; ".join(f"{item['id']} to {item['folder']}/, as {item['why']}"
+                                                         for item in plan["pairs"][:10]) + ".")
+    others = [item for item in plan["lost"] if item["id"] not in {pair["id"] for pair in plan["pairs"]}]
+    if others:
+        said.append(f"{len(others)} project(s) have no folder found and no single folder that could be theirs: " +
+                    ", ".join(f"{item['id']} (expected at {item['expected']}/)" for item in others[:10]) +
+                    ". Ask the owner where each one's folder is now.")
+    if not said:
+        return result("nothing-to-relink", "Nothing to join up: every project's folder was found under its own name. "
+                      "Nothing was changed.", True, renames=[], pairs=[], lost=[], spare=plan["spare"])
+    said.append("Nothing was changed. On the owner's yes in their own words, run relink apply with --id, the folder with "
+                "--folder where it is not the one shown, and their words.")
+    return result("ready", " ".join(said), True, renames=plan["renames"], pairs=plan["pairs"], lost=plan["lost"],
+                  spare=plan["spare"])
+
+
+def cmd_relink_apply(args) -> tuple:
+    pace = pace_folder(args.pace)
+    projects, issues, _ = scan_projects(pace)
+    entry, why = one_project(projects, args.id)
+    if entry is None:
+        return result("not-relinked", f"Not joined up: {why}. Nothing was changed.", False)
+    if entry["layout"] != "info":
+        return result("not-relinked", f"Not joined up: project {args.id} keeps its {PROJECT_FILE} in its own folder, so it "
+                      "goes wherever the folder goes. Nothing was changed.", False)
+    base = pace / PROJECTS_DIR
+    if args.folder:
+        given = Path(args.folder)
+        target = (given if given.is_absolute() else pace / given)
+        try:
+            target.relative_to(base)
+        except ValueError:
+            return result("not-relinked", f"Not joined up: {args.folder} is not in {PROJECTS_DIR}/. Nothing was changed.", False)
+        if not target.is_dir():
+            return result("not-relinked", f"Not joined up: {args.folder} is not a folder. Nothing was changed.", False)
+        target = Path(os.path.normpath(target))
+        others = [other for other in projects if other["folder"] == rel(pace, target) and other["id"] != args.id
+                  and other["folder_found"]]
+        if others or holds_project(target):
+            return result("not-relinked", f"Not joined up: {rel(pace, target)}/ is already the folder of another project. "
+                          "Nothing was changed.", False)
+    elif entry["found"] in ("number", "name"):
+        target = pace / entry["folder"]
+    else:
+        return result("not-relinked", f"Not joined up: no folder was found for project {args.id}, so give the one the owner "
+                      "names with --folder. relink preview lists the folders it could be. Nothing was changed.", False)
+    owner, info_parent = where_for_children(pace, projects, target.parent)
+    if owner is None:
+        return result("not-relinked", f"Not joined up: {rel(pace, target.parent)}/ is not {PROJECTS_DIR}/, a project's "
+                      "folder or an archive in one, so a project's folder cannot be there. Nothing was changed.", False)
+    if owner["id"] == args.id or Path(rel(pace, target)).as_posix().startswith(entry["folder"] + "/") and entry["folder_found"]:
+        return result("not-relinked", "Not joined up: that folder is inside the project itself. Nothing was changed.", False)
+    info = pace / entry["info"]
+    target_info = info_parent / target.name
+    new_parent = owner["id"] if owner["id"] != (entry["parent"] or NO_PROJECT) else None
+    if os.path.normcase(str(target_info)) == os.path.normcase(str(info)) and not new_parent:
+        return result("nothing-to-relink", f"Nothing to join up: project {args.id}'s pages are already in "
+                      f"{entry['info']}/, beside its folder's name. Nothing was changed.", True)
+    if os.path.lexists(target_info) and os.path.normcase(str(target_info)) != os.path.normcase(str(info)):
+        return result("not-relinked", f"Not joined up: {rel(pace, target_info)} is already there. Nothing was changed.", False)
+    old_owner = pace / entry["folder"] if not entry["folder_found"] else target.parent / info.name
+    plan = (f"Project {args.id}'s folder is {rel(pace, target)}/: its pages move from {entry['info']}/ to "
+            f"{rel(pace, target_info)}/." + (f" Its parent becomes {new_parent}: its {PROJECT_FILE} is replaced by one "
+                                              f"naming {new_parent}, and the one it had is kept beside it." if new_parent else ""))
+    if not args.go_ahead:
+        return result("preview", f"{plan} Nothing was changed. On the owner's yes in their own words, run this again with "
+                      "--go-ahead.", True, id=args.id, folder=rel(pace, target), info=rel(pace, target_info))
+    if not args.by:
+        return result("not-relinked", "Not joined up: --by (who is doing it) is needed. Nothing was changed.", False)
+    request, file, problem = save_change(pace, args.id, "Project joined up with its folder", "owner", args.go_ahead,
+                                         args.by, f"On the owner's yes, {plan[0].lower() + plan[1:]}")
+    if problem:
+        return result("not-relinked", f"Not joined up: the change record could not be saved first ({problem}). Nothing was "
+                      "changed.", False)
+    failed = ""
+    moved = os.path.normcase(str(target_info)) != os.path.normcase(str(info))
+    try:
+        if moved:
+            target_info.parent.mkdir(parents=True, exist_ok=True)
+            rename_no_replace(info, target_info)
+    except OSError as error:
+        failed = f"{entry['info']}/ could not be moved to {rel(pace, target_info)}/ ({error.strerror or error})"
+    if not failed and new_parent:
+        failed = replace_project_file(pace, target_info, entry, new_parent, args.by)
+    if failed:
+        correction, _, problem = save_change(pace, args.id, "Project joined up with its folder", "agent", "", args.by,
+                                             f"It did not finish: {failed}.", corrects=request)
+        return result("not-relinked", f"Not joined up: {failed}. The change record was saved first: {file}." +
+                      (f" A correction saying so was saved: {correction}." if correction else
+                       f" A correction could not be saved ({problem}): tell the owner."), False, record=request)
+    rows = []
+    if moved:
+        rows.append(move_row(pace, request, rel(pace, target), "move-folder", info, target_info, flag="joined up by relink"))
+    if rel(pace, old_owner) != rel(pace, target):
+        rows.append(move_row(pace, request, rel(pace, target), "move-folder", old_owner, target,
+                             flag="moved by hand; joined up by relink"))
+    problem = add_moves(pace, rows) if rows else ""
+    after, _ = one_project(scan_projects(pace)[0], args.id)
+    checked = after is not None and after["folder"] == rel(pace, target) and after["found"] == "same"
+    return result("relinked" if checked else "relinked-not-checked",
+                  f"Joined up: {plan} The change record was saved and read back first: {file}." +
+                  ("" if checked else " It does not read back as joined up: run the health check.") +
+                  (f" The move list could not be added to ({problem})." if problem else ""), checked, id=args.id,
+                  folder=rel(pace, target), info=rel(pace, target_info), record=request)
+
+
+VERSION_STEM = re.compile(r"^(\d{4}-\d{2}-\d{2}) (.+?)(?: v([0-9]+))?$")
+
+
+def version_of(path: Path) -> tuple:
+    """(date, name, version, extension) for a dated copy such as 2026-12-04 Budget v3.xlsx; None for another file."""
+    match = VERSION_STEM.match(path.stem)
+    if not match or parse_date(match.group(1)) is None:
+        return None
+    return match.group(1), match.group(2), int(match.group(3) or 0), path.suffix
+
+
+def project_of(pace: Path, projects: list, path: Path):
+    """The project whose folder holds a file, the one furthest in; None when no project's does."""
+    try:
+        inside = path.relative_to(pace).as_posix()
+    except ValueError:
+        return None
+    holding = [entry for entry in projects if entry["folder_found"] and inside.startswith(entry["folder"] + "/")]
+    return max(holding, key=lambda entry: len(entry["folder"]), default=None)
+
+
+def archive_in(folder: Path) -> tuple:
+    """(the archive kept in a folder, or the Archive/ it gets, "" or why there is no one archive)."""
+    try:
+        with os.scandir(folder) as entries:
+            archives = sorted(entry.name for entry in entries if entry.is_dir() and is_archive_dir(entry.name))
+    except OSError as error:
+        return None, f"{folder.name}/ could not be read ({error})"
+    if len(archives) > 1:
+        return None, f"{folder.name}/ has {len(archives)} archives ({', '.join(name + '/' for name in archives)})"
+    return folder / (archives[0] if archives else ARCHIVE_DIR), ""
+
+
+def superseded(final: Path) -> list:
+    """(older copy, the copy that replaced it) for each copy in Final/ with a later one of the same thing beside it: the
+    same name and extension, a later date or, on the same date, a higher version."""
+    try:
+        with os.scandir(final) as entries:
+            files = [final / entry.name for entry in entries if entry.is_file()]
+    except OSError:
+        return []
+    groups: dict = {}
+    for path in files:
+        found = version_of(path)
+        if found:
+            groups.setdefault((name_key(found[1]), found[3].lower()), []).append((found[0], found[2], path))
+    pairs = []
+    for copies in groups.values():
+        copies.sort()
+        newest = copies[-1][2]
+        pairs += [(path, newest) for _, _, path in copies[:-1]]
+    return sorted(pairs)
+
+
+def move_to_archive(pace: Path, paths: list, archive: Path, step: str, unit: str) -> tuple:
+    """Move each file into the archive, never over a file already there. Returns (rows, moved, left)."""
+    rows, moved, left = [], [], []
+    for path in paths:
+        target = archive / path.name
+        try:
+            archive.mkdir(exist_ok=True)
+            size = path.stat().st_size
+            digest = sha256(path.read_bytes())
+            rename_no_replace(path, target)
+        except OSError as error:
+            left.append(f"{rel(pace, path)} ({error.strerror or error})")
+            continue
+        moved.append(rel(pace, target))
+        rows.append(move_row(pace, step, unit, "move", path, target, size=size, digest=digest))
+    return rows, moved, left
+
+
+def cmd_keep_version(args) -> tuple:
+    pace = pace_folder(args.pace)
+    projects = scan_projects(pace)[0]
+    if args.tidy:
+        entry, why = one_project(projects, args.project or "")
+        if entry is None or not entry["folder_found"]:
+            return result("not-kept", f"Not tidied: {why or 'its folder was not found'}. Nothing was moved.", False)
+        base = working_dir(pace / entry["folder"])
+        final = base / FINAL_DIR
+        pairs = superseded(final)
+        if not pairs:
+            return result("nothing-to-tidy", f"Nothing to tidy: {rel(pace, final)}/ holds one copy of each thing. Nothing "
+                          "was moved.", True)
+        archive, why = archive_in(base)
+        if archive is None:
+            return result("not-kept", f"Not tidied: {why}; one archive is kept in each folder, so ask the owner which it "
+                          "is. Nothing was moved.", False)
+        if not args.by:
+            return result("not-kept", "Not tidied: --by (who is doing it) is needed. Nothing was moved.", False)
+        request = make_request(entry["id"])
+        rows, moved, left = move_to_archive(pace, [old for old, _ in pairs], archive, request, entry["folder"])
+        problem = add_moves(pace, rows) if rows else ""
+        return result("tidied" if not left else "partly-tidied",
+                      f"{len(moved)} copy or copies replaced by a later version moved from {rel(pace, final)}/ to "
+                      f"{rel(pace, archive)}/." + (f" Left where they were: {'; '.join(left)}." if left else "") +
+                      (f" The move list could not be added to ({problem})." if problem else ""), not left and not problem,
+                      moved=moved, left=left)
+    if not args.file:
+        return result("not-kept", "Give the working file with --file, or --tidy with --project. Nothing was kept.", False)
+    source = given_file(pace, args.file)
+    if not source.is_file():
+        return result("not-kept", f"Not kept: {rel(pace, source)} is not a file. Nothing was kept.", False)
+    entry = project_of(pace, projects, source)
+    if entry is None:
+        return result("not-kept", f"Not kept: {rel(pace, source)} is not in a project's folder. Nothing was kept.", False)
+    if not args.by:
+        return result("not-kept", "Not kept: --by (who is keeping it) is needed. Nothing was kept.", False)
+    base = working_dir(pace / entry["folder"])
+    inside = source.relative_to(base).parts if source.is_relative_to(base) else source.parts
+    if any(name_key(part) in (name_key(FINAL_DIR), name_key(SOURCES_DIR)) or is_archive_dir(part) for part in inside[:-1]):
+        return result("not-kept", f"Not kept: {rel(pace, source)} is already a copy that is kept, in {FINAL_DIR}/, "
+                      f"{ARCHIVE_DIR}/ or {SOURCES_DIR}/: keep a version of the working file. Nothing was kept.", False)
+    name = (args.name or source.stem).strip()
+    if not name or BAD_FOLDER.search(name):
+        return result("not-kept", f"Not kept: {name!r} cannot be used in a file name. Nothing was kept.", False)
+    if args.date:
+        if parse_date(args.date) is None:
+            return result("not-kept", f"Not kept: --date must be a real date like 2026-12-04. Nothing was kept.", False)
+        day = args.date
+    else:
+        try:
+            _, zone = owner_time_zone(pace)
+        except ValueError:
+            zone = None
+        day = (now_utc().astimezone(zone) if zone else now_utc().astimezone()).date().isoformat()
+    final = base / FINAL_DIR
+    archive, why = archive_in(base)
+    if archive is None:
+        return result("not-kept", f"Not kept: {why}; one archive is kept in each folder, so ask the owner which it is. "
+                      "Nothing was kept.", False)
+    versions = []
+    for folder in (final, archive):
+        try:
+            with os.scandir(folder) as entries:
+                for item in entries:
+                    found = version_of(Path(item.name))
+                    if found and name_key(found[1]) == name_key(name) and found[3].lower() == source.suffix.lower():
+                        versions.append((found, folder / item.name))
+        except OSError:
+            continue
+    version = args.version or max((found[2] for found, _ in versions), default=0) + 1
+    target = final / f"{day} {name} v{version}{source.suffix}"
+    if os.path.lexists(target):
+        return result("not-kept", f"Not kept: {rel(pace, target)} is already there. Nothing was kept.", False)
+    replaced = [path for found, path in versions if path.parent == final]
+    try:
+        data = source.read_bytes()
+        final.mkdir(exist_ok=True)
+        outcome = place_new(target, data)
+        if outcome == "exists":
+            return result("not-kept", f"Not kept: {rel(pace, target)} appeared while copying. Nothing was replaced.", False)
+        back = read_back(target)
+    except OSError as error:
+        return result("not-kept", f"Not kept: the copy could not be made ({error}).", False)
+    digest = sha256(data)
+    if back != data:
+        return result("placed-not-confirmed", f"Copied to {rel(pace, target)}, but it did not read back the same as "
+                      f"{rel(pace, source)}. Nothing was replaced.", False, file=rel(pace, target))
+    request = make_request(entry["id"])
+    rows, moved, left = move_to_archive(pace, replaced, archive, request, entry["folder"])
+    problem = add_moves(pace, rows) if rows else ""
+    fields = {"format": [RECORD_FORMAT], "request": [request], "created": [local_text(request_time(request))],
+              "project": [entry["id"]], "kind": ["result"], "subject": [name], "from": [args.origin or "agent"]}
+    if args.words:
+        fields["words"] = [tidy_value(args.words)]
+    if args.who:
+        fields["who"] = [tidy_value(args.who)]
+    fields["source"] = [f"{rel(pace, target)} sha256:{digest}"]
+    fields["by"] = [tidy_value(args.by)]
+    text = (f"Version {version} of {name} went out{': ' + tidy_value(args.note) if args.note else ''}. A copy of "
+            f"{rel(pace, source)} is kept as {rel(pace, target)}." +
+            (f" It replaces {', '.join(Path(path).name for path in moved)}, moved to {rel(pace, archive)}/."
+             if moved else "") + (f" Not moved from {FINAL_DIR}/: {'; '.join(left)}." if left else ""))
+    saved, _ = save_record(pace, argparse.Namespace(not_a_duplicate=True, allow_unknown_project=True, pace_path=pace),
+                           fields, tidy_body(text))
+    ok = saved.get("status") == "saved" and not left and not problem
+    message = (f"Kept version {version}: {rel(pace, target)}, read back the same as {rel(pace, source)}." +
+               (f" Moved to {rel(pace, archive)}/, as it replaces them: {', '.join(Path(path).name for path in moved)}."
+                if moved else "") +
+               (f" Left in {FINAL_DIR}/: {'; '.join(left)}; run keep-version --tidy later." if left else "") +
+               (f" The move list could not be added to ({problem})." if problem else "") +
+               (f" The result record was saved and read back: {saved.get('file')}." if saved.get("status") == "saved" else
+                f" The result record was not saved ({saved.get('message')}): save one by hand naming the copy and its "
+                f"fingerprint, sha256:{digest}."))
+    return result("kept" if ok else "kept-with-problems", f"{message} {CLOUD_NOTE}", ok, file=rel(pace, target),
+                  sha256=digest, version=version, moved=moved, left=left, record=request)
+
+
+def cmd_where(args) -> tuple:
+    pace = pace_folder(args.pace)
+    path, how = followed_path(pace, args.path, args.sha256 or "")
+    if how == "nowhere":
+        return result("not-found", f"{args.path} leads nowhere: no file is there, and no move list, Documents folder, "
+                      f"{FINAL_DIR}/ copy or fingerprint led to one.", False, path=args.path)
+    said = {"as written": "is where it was written", "renamed": "is in a folder renamed or numbered since",
+            "move list": "was moved, as a move list says", "documents": "is in its project's own folder, as its "
+            "Documents folder is no more", "final to archive": "was replaced by a later version and is in the archive",
+            "fingerprint": "was found by its fingerprint"}[how]
+    return result("found", f"{args.path} {said}: {rel(pace, path)}.", True, path=rel(pace, path), how=how)
 
 
 # ---------------------------------------------------------------- command line
@@ -2827,21 +4105,65 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--compare", help="compare with an earlier saved listing")
     p.set_defaults(run=cmd_listing)
 
-    p = sub.add_parser("project-new", help="create a project folder with its stable id")
+    p = sub.add_parser("project-new", help="create a project: its folder in 1 Projects/ and its Pace project.md, with its "
+                       "stable id, in the folder of the same name and place in Project info/")
     p.add_argument("--id", required=True)
     p.add_argument("--name", required=True, help="the folder name")
     p.add_argument("--parent", help="the parent project's id (for example the client)")
     p.add_argument("--purpose")
     p.add_argument("--folder", action="append", default=[],
-                   help="a folder to make inside the project's Documents/; give it once for each folder")
+                   help="a folder to make in the project's folder; give it once for each folder")
     p.add_argument("--by", required=True)
     p.set_defaults(run=cmd_project_new)
 
     p = sub.add_parser("projects", help="list projects and their ids")
     p.set_defaults(run=cmd_projects)
+
+    p = sub.add_parser("project-move", help="rename, move or close a project, changing its folder and its folder in "
+                       "Project info/ together; without --go-ahead it only shows what would move")
+    p.add_argument("--id", required=True)
+    p.add_argument("--name", help="its new name, without a number: it keeps its number")
+    p.add_argument("--parent", help="the id of the project it moves into")
+    p.add_argument("--close", action="store_true", help="move it into the archive of the project it is in")
+    p.add_argument("--go-ahead", help="the owner's yes, in their own words, after seeing what would move")
+    p.add_argument("--by", help="who is moving it")
+    p.set_defaults(run=cmd_project_move)
+
+    p = sub.add_parser("relink", help="join a project up with its folder after one was renamed or moved by hand")
+    relink = p.add_subparsers(dest="relink", required=True)
+    q = relink.add_parser("preview", help="show what could be joined up; changes nothing")
+    q.set_defaults(run=cmd_relink_preview)
+    q = relink.add_parser("apply", help="join one project up with its folder, on the owner's yes")
+    q.add_argument("--id", required=True)
+    q.add_argument("--folder", help="its folder in 1 Projects/, where it is not the one found by number or name")
+    q.add_argument("--go-ahead", help="the owner's yes, in their own words; without it, only shows what would change")
+    q.add_argument("--by")
+    q.set_defaults(run=cmd_relink_apply)
+
+    p = sub.add_parser("keep-version", help="keep a dated copy of a working file in its project's Final/, move the copy it "
+                       "replaces to Archive/, and save a result record with its fingerprint")
+    p.add_argument("--file", help="the working file")
+    p.add_argument("--name", help="what it is, for the copy's name (default: the file's name)")
+    p.add_argument("--date", help="the day it went out, like 2026-12-04 (default: today)")
+    p.add_argument("--version", type=int, help="its version number (default: one more than the last kept)")
+    p.add_argument("--note", help="how it went out, such as sent to the board")
+    p.add_argument("--from", dest="origin", choices=ORIGINS, help="who said it went out (default: agent)")
+    p.add_argument("--who")
+    p.add_argument("--words")
+    p.add_argument("--by")
+    p.add_argument("--tidy", action="store_true", help="move each copy in Final/ that a later one replaced to Archive/")
+    p.add_argument("--project", help="with --tidy: the project's id")
+    p.set_defaults(run=cmd_keep_version)
+
+    p = sub.add_parser("where", help="where a file a record names is now")
+    p.add_argument("path", help="the path as the record wrote it")
+    p.add_argument("--sha256", help="the fingerprint the record holds, to look for the file by it")
+    p.set_defaults(run=cmd_where)
     # --pace also works after the command; left out there, the one before it (or the default) stands.
     for p in sub.choices.values():
         p.add_argument("--pace", default=argparse.SUPPRESS, help="the Pace folder, as before the command")
+    for q in relink.choices.values():
+        q.add_argument("--pace", default=argparse.SUPPRESS, help="the Pace folder, as before the command")
     return parser
 
 
@@ -2876,6 +4198,7 @@ def main(argv=None) -> int:
         print(json.dumps({"status": "not-read", "message": "--limit and --max-open must be at least 1."}))
         return 1
     KEPT_TEMP_FILES.clear()
+    _MOVE_CACHE.clear()
     try:
         out, code = args.run(args)
     except NoPaceFolder as error:

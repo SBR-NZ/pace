@@ -237,7 +237,7 @@ class SavingTests(PaceFolder):
         self.assertEqual(self.record_files(), [])
 
     def test_extra_fields_and_source_files_are_kept(self):
-        source = self.pace / BUDGET_DIR / DOCS / "September pack.txt"
+        source = self.pace / BUDGET_DIR / "September pack.txt"
         source.write_text("Invented September pack: sales 41,200.\n", encoding="utf-8")
         request, out, _ = self.save(kind="figure", origin="source", words=None, subjects=("Sales",),
                                     body="Sales for September as shown in the pack.",
@@ -248,7 +248,7 @@ class SavingTests(PaceFolder):
         read, _ = self.run_tool("read", "--request", request)
         fields = read["record"]["fields"]
         self.assertEqual(fields["later-field"], ["kept as is"])
-        expected = f"{BUDGET_DIR}/{DOCS}/September pack.txt sha256:{pr.sha256(source.read_bytes())}"
+        expected = f"{BUDGET_DIR}/September pack.txt sha256:{pr.sha256(source.read_bytes())}"
         self.assertEqual(fields["source"], [expected])
 
     def test_spec_file_gives_the_same_record(self):
@@ -867,8 +867,10 @@ class ProjectTests(PaceFolder):
         self.assertEqual(by_id[BUDGET]["folder"], BUDGET_DIR)
         self.assertEqual((by_id[BUDGET]["name"], by_id[BUDGET]["number"]), ("Budget 2027", 2))
         self.assertEqual(by_id[GARDEN]["parent"], "none")
-        for project in by_id.values():
-            self.assertTrue((self.pace / project["folder"] / DOCS).is_dir())
+        for project in by_id.values():  # from 3.22.0: Pace project.md in Project info/, no Documents/ made
+            self.assertTrue((self.pace / project["info"] / pr.PROJECT_FILE).is_file())
+            self.assertTrue((self.pace / project["folder"]).is_dir())
+            self.assertFalse((self.pace / project["folder"] / DOCS).exists())
 
     def test_retry_and_refusals(self):
         out, code = self.run_tool("project-new", "--id", BUDGET, "--name", "Budget 2027", "--parent", CLIENT, "--by", "Test agent")
@@ -899,7 +901,8 @@ class ProjectTests(PaceFolder):
         by_id = {p["id"]: p for p in listed["projects"]}
         self.assertEqual(by_id["kowhai-slides"]["parent"], "kowhai-board-pack")
         self.assertEqual(by_id["kowhai-slides"]["folder"], f"{BUDGET_DIR}/02. Board pack/02. Slides")
-        self.assertTrue((self.pace / by_id["kowhai-slides"]["folder"] / DOCS).is_dir())
+        self.assertTrue((self.pace / by_id["kowhai-slides"]["folder"]).is_dir())
+        self.assertTrue((self.pace / by_id["kowhai-slides"]["info"] / pr.PROJECT_FILE).is_file())
         self.assertEqual(listed["folders_without_id"], [])
         # A retry at depth is already saved, and records for the deepest project save like any other.
         again, code = self.run_tool("project-new", "--id", "kowhai-slides", "--name", "Slides", "--parent", "kowhai-board-pack",
@@ -915,15 +918,15 @@ class ProjectTests(PaceFolder):
         self.assertLess(out["path_room"], pr.ROOM_FOR_FILES)
         self.assertIn("Long path:", out["message"])
         self.assertIn("218-character path limit", out["message"])
-        self.assertTrue((self.pace / BUDGET_DIR / f"02. {name}" / DOCS).is_dir())
+        self.assertTrue((self.pace / BUDGET_DIR / f"02. {name}").is_dir())
         short, _ = self.run_tool("project-new", "--id", "short-one", "--name", "Short", "--by", "Test agent")
         self.assertGreaterEqual(short["path_room"], pr.ROOM_FOR_FILES)
         self.assertNotIn("Long path:", short["message"])
         # The Pace folder's own place counts as at least a typical OneDrive place, wherever the tool runs:
-        # 218 - 100 for the place - 34 for 1 Projects/03. Short/01. Documents - 1 for the separator.
+        # 218 - 100 for the place - 20 for 1 Projects/03. Short - 1 for the separator.
         self.assertEqual(short["folder"], "1 Projects/03. Short")
         with mock.patch.object(pr, "TYPICAL_ROOT", 100):
-            self.assertEqual(pr.path_room(self.pace, self.pace / short["folder"]), 83)
+            self.assertEqual(pr.path_room(self.pace, self.pace / short["folder"]), 97)
 
     def test_a_project_named_documents_in_any_case_is_refused(self):
         for name in ("Documents", "documents", "DOCUMENTS"):
@@ -934,9 +937,14 @@ class ProjectTests(PaceFolder):
     def test_folders_deep_down_are_read_and_raised(self):
         loose = self.pace / BUDGET_DIR / "Loose notes"
         (loose / "Inside loose").mkdir(parents=True)
-        inner = self.pace / BUDGET_DIR / "Holder/Inner"
+        inner = self.pace / "1 Projects/Holder/Inner"
         inner.mkdir(parents=True)
-        (self.pace / BUDGET_DIR / "Holder/Beside").mkdir()
+        (self.pace / "1 Projects/Holder/Beside").mkdir()
+        mine = self.pace / BUDGET_DIR / "Holder/Copied"  # a copy of a project's file among the owner's own: theirs
+        mine.mkdir(parents=True)
+        (mine / "Pace project.md").write_text(
+            "---\nformat: project-1\nid: copied\nparent: none\ncreated: 2026-10-23T11:20:00+13:00\nby: Hand\n---\n",
+            encoding="utf-8")
         (self.pace / BUDGET_DIR / ".hidden").mkdir()
         (self.pace / BUDGET_DIR / "documents/kept").mkdir(parents=True)
         (self.pace / BUDGET_DIR / "07. DOCUMENTS/kept").mkdir(parents=True)
@@ -945,20 +953,22 @@ class ProjectTests(PaceFolder):
             encoding="utf-8")
         out, code = self.run_tool("projects")
         self.assertEqual((out["status"], code), ("issues", 1))
-        # Named: a folder with no id that holds no project, and one beside a project inside a folder with no id.
-        # Not named: what is inside a named folder, a folder that holds a project, dot folders and Documents/ in any case.
-        # 07. DOCUMENTS is an ordinary folder: only Documents or 01. Documents is a project's own.
-        self.assertEqual(sorted(out["folders_without_id"]), [f"{BUDGET_DIR}/07. DOCUMENTS", f"{BUDGET_DIR}/Holder/Beside",
-                                                             f"{BUDGET_DIR}/Loose notes"])
+        # Named: a numbered folder with no id that holds no project, and one beside a project made by hand inside a
+        # folder with no id at the top. Not named: a folder with no number that holds no project, which is simply the
+        # owner's (from 3.22.0), what is inside a named folder, a folder that holds a project, dot folders and
+        # Documents/ in any case. 07. DOCUMENTS is an ordinary folder: only Documents or 01. Documents is a project's
+        # own. In a project's folder, a folder with no number is the owner's with all in it, as its Documents/ was.
+        self.assertEqual(sorted(out["folders_without_id"]), [f"{BUDGET_DIR}/07. DOCUMENTS", "1 Projects/Holder/Beside"])
+        self.assertNotIn("copied", {p["id"] for p in out["projects"]})
         found = next(p for p in out["projects"] if p["id"] == "inner")
-        self.assertEqual(found["folder"], f"{BUDGET_DIR}/Holder/Inner")
+        self.assertEqual(found["folder"], "1 Projects/Holder/Inner")
         mismatch = [i["message"] for i in out["issues"] if i.get("id") == "inner"]
         self.assertEqual(mismatch, ["Project inner sits inside Holder, which has no Pace project id."])
 
     def test_a_folder_that_cannot_be_read_is_named_and_stops_nothing(self):
-        locked = self.pace / BUDGET_DIR / "Claude/locked"
+        locked = self.pace / BUDGET_DIR / "05. Claude/locked"  # numbered, so looked into
         locked.mkdir(parents=True)
-        unlisted = self.pace / GARDEN_DIR / "Shut"
+        unlisted = self.pace / GARDEN_DIR / "04. Shut"
         unlisted.mkdir()
         real_exists, real_scandir = Path.exists, os.scandir
 
@@ -977,8 +987,8 @@ class ProjectTests(PaceFolder):
             self.assertEqual((out["status"], code), ("issues", 1), out)
             self.assertEqual(sorted(p["id"] for p in out["projects"]), sorted([CLIENT, BUDGET, GARDEN]))
             unreadable = sorted(i["folder"] for i in out["issues"] if i["type"] == "unreadable")
-            self.assertEqual(unreadable, [f"{BUDGET_DIR}/Claude/locked", f"{GARDEN_DIR}/Shut"])
-            self.assertNotIn(f"{GARDEN_DIR}/Shut", out["folders_without_id"])  # it may hold a project
+            self.assertEqual(unreadable, [f"{BUDGET_DIR}/05. Claude/locked", f"{GARDEN_DIR}/04. Shut"])
+            self.assertNotIn(f"{GARDEN_DIR}/04. Shut", out["folders_without_id"])  # it may hold a project
             _, saved, code = self.save()
             self.assertEqual((saved["status"], code), ("saved", 0), saved)
 
@@ -999,7 +1009,7 @@ class ProjectTests(PaceFolder):
     def test_a_big_folder_with_no_id_does_not_hide_the_projects_after_it(self):
         out, _ = self.run_tool("project-new", "--id", "aardvark", "--name", "Aardvark", "--by", "Test agent")
         self.assertEqual(out["status"], "saved", out)
-        code = self.pace / out["folder"] / "Code"
+        code = self.pace / out["folder"] / "05. Code"  # numbered, so looked into; with no number it would be the owner's
         self.assertEqual(out["folder"], "1 Projects/03. Aardvark")
         for outer in range(30):
             for inner in range(20):
@@ -1007,15 +1017,15 @@ class ProjectTests(PaceFolder):
         out, code_ = self.run_tool("projects")
         self.assertEqual(sorted(p["id"] for p in out["projects"]), sorted(["aardvark", CLIENT, BUDGET, GARDEN]))
         capped = [i for i in out["issues"] if i["type"] == "too-many-folders"]
-        self.assertEqual([i["folder"] for i in capped], ["1 Projects/03. Aardvark/Code"])
-        self.assertNotIn("1 Projects/03. Aardvark/Code", out["folders_without_id"])  # not all of it was checked
+        self.assertEqual([i["folder"] for i in capped], ["1 Projects/03. Aardvark/05. Code"])
+        self.assertNotIn("1 Projects/03. Aardvark/05. Code", out["folders_without_id"])  # not all of it was checked
         _, saved, status = self.save()
         self.assertEqual((saved["status"], status), ("saved", 0), saved)
         again, status = self.run_tool("project-new", "--id", BUDGET, "--name", "Another budget", "--by", "Test agent")
         self.assertEqual((again["status"], status), ("not-saved", 1), again)
 
     def test_folders_too_far_down_are_named_not_followed(self):
-        chain = self.pace / GARDEN_DIR / "/".join(["deep"] * 6)
+        chain = self.pace / GARDEN_DIR / "/".join(["03. Deep"] + ["deep"] * 5)  # numbered at first, so looked into
         chain.mkdir(parents=True)
         with mock.patch.object(pr, "MAX_PROJECT_DEPTH", 4):
             out, code = self.run_tool("projects")
@@ -1040,14 +1050,16 @@ class ProjectTests(PaceFolder):
     def test_all_the_folders_with_no_id_together_are_limited_too(self):
         for project in (CLIENT_DIR, GARDEN_DIR):
             for number in range(4):
-                (self.pace / project / f"Loose {number}").mkdir()
+                (self.pace / project / f"{number + 10}. Loose").mkdir()  # numbered, so each is listed
         with mock.patch.object(pr, "MAX_UNNAMED_FOLDERS", 5):
             out, _ = self.run_tool("projects")
         self.assertEqual(sorted(p["id"] for p in out["projects"]), sorted([CLIENT, BUDGET, GARDEN]))
         self.assertEqual(len(out["folders_without_id"]), 5)
         self.assertEqual([i["type"] for i in out["issues"]], ["too-many-folders"])
 
-    def test_a_link_back_up_is_stopped_and_a_link_across_shows_the_project_twice(self):
+    def test_a_link_back_up_is_stopped_and_only_a_link_across_in_project_info_shows_the_project_twice(self):
+        # From 3.22.0 a project's folder in 1 Projects/ holds only the owner's files: a folder link in it is the owner's,
+        # never a second place of a project. Its page in Project info/ is what makes a project, so a link there does.
         budget = self.pace / BUDGET_DIR
         try:
             (budget / "Up").symlink_to(self.pace / CLIENT_DIR, target_is_directory=True)
@@ -1057,7 +1069,17 @@ class ProjectTests(PaceFolder):
         out, _ = self.run_tool("projects")
         types = {i["type"] for i in out["issues"]}
         self.assertIn("folder-loop", types)
-        self.assertIn("duplicate-id", types)  # Budget 2027 is reached at its own place and through the link
+        self.assertNotIn("duplicate-id", types)
+        self.assertEqual([p["folder"] for p in out["projects"] if p["id"] == BUDGET], [BUDGET_DIR])
+
+        def info(folder):
+            return self.pace / folder.replace(pr.PROJECTS_DIR, pr.INFO_DIR, 1)
+
+        (info(GARDEN_DIR) / "Across").symlink_to(info(BUDGET_DIR), target_is_directory=True)
+        out, _ = self.run_tool("projects")
+        types = {i["type"] for i in out["issues"]}
+        self.assertIn("folder-loop", types)
+        self.assertIn("duplicate-id", types)  # Budget 2027's page is reached at its own place and through the link
         self.assertEqual(sorted(p["folder"] for p in out["projects"] if p["id"] == BUDGET),
                          [BUDGET_DIR, f"{GARDEN_DIR}/Across"])
 
@@ -1082,18 +1104,20 @@ class ProjectTests(PaceFolder):
     def test_hand_made_mistakes_are_reported(self):
         clash = self.pace / "1 Projects/Garden copy"
         clash.mkdir()
-        shutil.copy(self.pace / GARDEN_DIR / "Pace project.md", clash / "Pace project.md")
+        shutil.copy(self.pace / "Project info/02. Garden plans/Pace project.md", clash / "Pace project.md")
         stray = self.pace / GARDEN_DIR / "Misfiled"
         stray.mkdir()
         (stray / "Pace project.md").write_text(
             "---\nformat: project-1\nid: misfiled\nparent: kowhai-books\ncreated: 2026-10-23T11:20:00+13:00\nby: Hand\n---\n",
             encoding="utf-8")
-        (self.pace / "1 Projects/Loose folder").mkdir()
+        (self.pace / "1 Projects/09. Loose folder").mkdir()
+        (self.pace / "1 Projects/Owner's folder").mkdir()
         out, code = self.run_tool("projects")
         self.assertEqual((out["status"], code), ("issues", 1))
         types = {issue["type"] for issue in out["issues"]}
         self.assertEqual(types, {"duplicate-id", "parent-mismatch"})
-        self.assertIn("1 Projects/Loose folder", out["folders_without_id"])
+        self.assertIn("1 Projects/09. Loose folder", out["folders_without_id"])  # not a project yet
+        self.assertNotIn("1 Projects/Owner's folder", out["folders_without_id"])  # simply the owner's
         out, _ = self.run_tool("project-new", "--id", "new-one", "--name", "Inside garden", "--parent", GARDEN, "--by", "Test agent")
         self.assertEqual(out["status"], "not-saved")  # the parent's id is now ambiguous
 
@@ -1258,7 +1282,8 @@ class HelpAndToolAgreeTests(unittest.TestCase):
             run = subprocess.run(command + ["project-new", "--id", "first", "--name", "First project", "--by", "Test agent"],
                                  capture_output=True, text=True, cwd=tmp, env=env)
             self.assertEqual(json.loads(run.stdout)["status"], "saved", run.stdout + run.stderr)
-            self.assertTrue((copy / "1 Projects/01. First project/Pace project.md").is_file())
+            self.assertTrue((copy / "Project info/01. First project/Pace project.md").is_file())
+            self.assertTrue((copy / "1 Projects/01. First project").is_dir())
             request = json.loads(subprocess.run(command + ["new-request", "--project", "first"], capture_output=True,
                                                 text=True, cwd=tmp, env=env).stdout)["request"]
             run = subprocess.run(command + ["create", "--request", request, "--project", "first", "--kind", "note",
@@ -1277,7 +1302,7 @@ class ExampleFolderTests(unittest.TestCase):
     def test_example_records_are_made_after_their_request_and_their_project(self):
         # Four example records used to say they were made an hour or more before their own request.
         projects = {}
-        for path in (EXAMPLE / "1 Projects").rglob(pr.PROJECT_FILE):
+        for path in [*(EXAMPLE / "Project info").rglob(pr.PROJECT_FILE), *(EXAMPLE / "1 Projects").rglob(pr.PROJECT_FILE)]:
             fields, _, _ = pr.parse(path.read_bytes())
             projects[pr.one(fields, "id")] = pr.parse_time(pr.one(fields, "created"))
         records = sorted((EXAMPLE / "Record").rglob("*.md"))  # archived records too

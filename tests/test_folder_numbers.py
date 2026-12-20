@@ -91,8 +91,9 @@ class NewProjectTests(Case):
     def test_new_projects_are_numbered_after_the_folders_beside_them(self):
         out, code = self.new("kowhai", "Kowhai Books")
         self.assertEqual((out["status"], code, out["folder"]), ("saved", 0, "1 Projects/01. Kowhai Books"), out)
-        self.assertIn("(with 01. Documents/)", out["message"])
-        self.assertTrue((self.pace / "1 Projects/01. Kowhai Books/01. Documents").is_dir())
+        self.assertTrue((self.pace / "1 Projects/01. Kowhai Books").is_dir())  # from 3.22.0, with no Documents/ in it
+        self.assertEqual(list((self.pace / "1 Projects/01. Kowhai Books").iterdir()), [])
+        self.assertTrue((self.pace / "Project info/01. Kowhai Books/Pace project.md").is_file())
         self.assertEqual(self.new("kowhai-budget", "Budget 2027", "kowhai")[0]["folder"], "1 Projects/01. Kowhai Books/02. Budget 2027")
         self.assertEqual(self.new("kowhai-web", "Website", "kowhai")[0]["folder"], "1 Projects/01. Kowhai Books/03. Website")
         self.assertEqual(self.new("garden", "Garden plans")[0]["folder"], "1 Projects/02. Garden plans")
@@ -105,7 +106,7 @@ class NewProjectTests(Case):
         self.new("kowhai", "Kowhai Books")
         out, code = self.new("kowhai", "Kowhai Books", None, "--folder", "Sources")
         self.assertEqual((out["status"], code, out["folder"]), ("already-saved", 0, "1 Projects/01. Kowhai Books"), out)
-        self.assertTrue((self.pace / "1 Projects/01. Kowhai Books/01. Documents/Sources").is_dir())
+        self.assertTrue((self.pace / "1 Projects/01. Kowhai Books/Sources").is_dir())
         self.assertEqual(sorted(path.name for path in (self.pace / "1 Projects").iterdir() if path.is_dir()), ["01. Kowhai Books"])
 
     def test_a_folder_already_there_with_the_name_is_made_the_project(self):
@@ -113,7 +114,8 @@ class NewProjectTests(Case):
         (self.pace / "1 Projects/Garden plans").mkdir()     # the owner's own folder, to be made a project
         (self.pace / "1 Projects/05. Harbour walk").mkdir()  # already numbered by hand
         self.assertEqual(self.new("garden", "Garden plans")[0]["folder"], "1 Projects/Garden plans")
-        self.assertTrue((self.pace / "1 Projects/Garden plans/01. Documents").is_dir())
+        self.assertTrue((self.pace / "Project info/Garden plans/Pace project.md").is_file())
+        self.assertFalse((self.pace / "1 Projects/Garden plans/01. Documents").exists())
         self.assertEqual(self.new("harbour", "Harbour walk")[0]["folder"], "1 Projects/05. Harbour walk")
         out, _ = self.new("kowhai-budget", "Budget 2027", "kowhai")
         self.assertEqual(out["folder"], "1 Projects/Kowhai Books/02. Budget 2027")  # Documents/ is 1, even unnumbered
@@ -196,9 +198,9 @@ class ReadingTests(Case):
 
     def test_one_projects_page_lists_its_numbered_documents(self):
         self.new("kowhai", "Kowhai Books")
-        (self.pace / "1 Projects/01. Kowhai Books/01. Documents/Board pack.xlsx").write_text("Invented.", encoding="utf-8")
+        (self.pace / "1 Projects/01. Kowhai Books/Board pack.xlsx").write_text("Invented.", encoding="utf-8")
         out, _ = run(po, "--pace", str(self.pace), "--as-at", "2026-10-30T09:00:00+13:00", "--project", "kowhai", "--save")
-        self.assertIn("<li>1 Projects/01. Kowhai Books/01. Documents/Board pack.xlsx</li>", read(self.pace / out["page"]))
+        self.assertIn("<li>1 Projects/01. Kowhai Books/Board pack.xlsx</li>", read(self.pace / out["page"]))
 
     def test_an_older_path_finds_its_file_through_numbered_folders(self):
         old_layout(self.pace)
@@ -221,27 +223,44 @@ class ReadingTests(Case):
         self.assertEqual(pr.recorded_path(self.pace, "1 Projects/02. SBR/Gone/Brief.txt"),
                          (self.pace / "1 Projects/02. SBR/Gone/Brief.txt").resolve())
 
-    def test_a_number_changed_by_hand_is_not_followed(self):
+    def test_a_number_changed_by_hand_is_followed_only_where_project_info_says_which_folder_it_was(self):
         self.new("kowhai", "Kowhai Books")
         self.new("kowhai-budget", "Budget 2027", "kowhai")
-        letter = self.pace / "1 Projects/01. Kowhai Books/02. Budget 2027/01. Documents/Letter.txt"
+        letter = self.pace / "1 Projects/01. Kowhai Books/02. Budget 2027/Letter.txt"
         letter.write_text("Invented letter.\n", encoding="utf-8")
-        recorded = "1 Projects/01. Kowhai Books/02. Budget 2027/01. Documents/Letter.txt"
+        recorded = "1 Projects/01. Kowhai Books/02. Budget 2027/Letter.txt"
         act = {"act-file": [recorded], "act-sha256": [pr.sha256(letter.read_bytes())], "project": ["kowhai-budget"]}
         (self.pace / "1 Projects/01. Kowhai Books").rename(self.pace / "1 Projects/03. Kowhai Books")
-        # Nothing says which folder 01. Kowhai Books was, so the path is left as written and the act is not checked.
+        # Project info/ still says 01. Kowhai Books was the client's folder, and the one folder beside it with its name
+        # is where the record tool finds the client now, so the path is followed there and the act is checked.
+        moved = (self.pace / "1 Projects/03. Kowhai Books/02. Budget 2027/Letter.txt").resolve()
+        self.assertEqual(pr.recorded_path(self.pace, recorded), moved)
+        self.assertIsNone(pr.check_act(self.pace, act))
+        # Two folders it could be: nothing is guessed, so the path is left as written and the act is not checked.
+        (self.pace / "1 Projects/05. Kowhai Books").mkdir()
         self.assertEqual(pr.recorded_path(self.pace, recorded), (self.pace / recorded).resolve())
         self.assertIn("could not be checked", pr.check_act(self.pace, act))
-        # A path written before numbering names no number, so it still finds the folder by its name after any number.
-        self.assertEqual(pr.recorded_path(self.pace, "1 Projects/Kowhai Books/Budget 2027/Documents/Letter.txt"),
-                         (self.pace / "1 Projects/03. Kowhai Books/02. Budget 2027/01. Documents/Letter.txt").resolve())
-        # A number taken off by hand is not followed either.
-        (self.pace / "1 Projects/03. Kowhai Books/02. Budget 2027").rename(self.pace / "1 Projects/03. Kowhai Books/Budget 2027")
-        later = "1 Projects/03. Kowhai Books/02. Budget 2027/01. Documents/Letter.txt"
+        (self.pace / "1 Projects/05. Kowhai Books").rmdir()
+        # A path written before numbering names no number, so it still finds the folder by its name after any number,
+        # and from 3.22.0 past the Documents/ the project no longer has.
+        self.assertEqual(pr.recorded_path(self.pace, "1 Projects/Kowhai Books/Budget 2027/Documents/Letter.txt"), moved)
+        # A folder of the owner's own whose number is taken off by hand is not followed: nothing says which it was.
+        drafts = self.pace / "1 Projects/03. Kowhai Books/02. Budget 2027/04. Drafts"
+        drafts.mkdir()
+        (drafts / "Note.txt").write_text("Invented note.\n", encoding="utf-8")
+        drafts.rename(drafts.with_name("Drafts"))
+        later = "1 Projects/03. Kowhai Books/02. Budget 2027/04. Drafts/Note.txt"
         self.assertEqual(pr.recorded_path(self.pace, later), (self.pace / later).resolve())
+        # Nor is the folder of a project made before 3.22.0, which Project info/ knows nothing of.
+        write_project(self.pace, "garden", "02. Garden plans")
+        (self.pace / "1 Projects/02. Garden plans/Documents/Notes.txt").write_text("Invented notes.\n", encoding="utf-8")
+        (self.pace / "1 Projects/02. Garden plans").rename(self.pace / "1 Projects/06. Garden plans")
+        old = "1 Projects/02. Garden plans/Documents/Notes.txt"
+        self.assertEqual(pr.recorded_path(self.pace, old), (self.pace / old).resolve())
 
     def test_a_documents_folder_stands_in_only_for_its_own_kind(self):
-        self.new("kowhai", "Kowhai Books")
+        write_project(self.pace, "kowhai", "01. Kowhai Books")  # made before 3.22.0, with its 01. Documents/
+        (self.pace / "1 Projects/01. Kowhai Books/Documents").rename(self.pace / "1 Projects/01. Kowhai Books/01. Documents")
         client = self.pace / "1 Projects/01. Kowhai Books"
         (client / "07. Documents").mkdir()
         (client / "07. Documents/Old letter.txt").write_text("Invented.\n", encoding="utf-8")
@@ -633,24 +652,25 @@ class ExampleAndHelpTests(unittest.TestCase):
         projects = " ".join(read(HELP / "projects.md").split())
         for phrase in ("Each project folder in `1 Projects/` starts with its number, a full stop and a space, such as "
                        "`02. Budget 2027`, so it keeps its place as more are added",
-                       "at the top from `01.`, and inside a project from `02.`, after the project's `01. Documents/`",
+                       "at the top from `01.`, and inside a project from `02.`, as `01.` was a project's Documents folder "
+                       "before 3.22.0 and stays free",
                        "**Two digits, `01` to `99`**, so folders list in order even where names are sorted as plain text",
-                       "Pages and chat show a project's name without its number: `Budget 2027`, not `02. Budget 2027`.",
+                       "Pages and chat show a project's name without its number.",
                        "A name that starts with digits but no full stop, such as `24 Hour Fitness` or `2026 Tax return`, has "
                        "no number", "as `03. 24 Hour Fitness`", "the other project folders take the lowest numbers no "
                        "folder beside them starts with, in the order a file browser lists them now, as Windows File Explorer "
                        "does near enough (ignoring case, accents, hyphens and apostrophes)",
                        "so those without a number come after the numbered ones",
-                       "Any other number before Documents makes an ordinary folder",
+                       "Its Documents folder keeps its `01.`: renumbered, it is no longer the project's Documents folder",
                        "a folder reached through a link or junction", "a correction of the record says what happened to each",
                        "links between Excel workbooks in different folders, Power Query "
                        "and Power BI file sources", "`apply` saves a record of the renames and reads it back",
                        "Records keep the paths they were saved with."):
             self.assertIn(phrase, projects)
-        commands = re.findall(r"^python3 Product/Tools/pace_folders\.py (\w+)", read(HELP / "projects.md"), re.M)
-        self.assertEqual(commands, ["preview", "apply"])
-        self.assertIn("each folder numbered so it keeps its place, with its files in `01. Documents/`",
-                      read(PACE_FOLDER / "Pace.md"))
+        commands = re.findall(r"^python3 Product/Tools/pace_folders\.py (\w+(?: \w+)?)", read(HELP / "projects.md"), re.M)
+        self.assertEqual(commands, ["preview", "apply", "shorten preview", "shorten apply", "shorten check", "shorten links",
+                                    "shorten undo"])
+        self.assertIn("in one folder for each project, numbered so it keeps its place", read(PACE_FOLDER / "Pace.md"))
         self.assertIn("## Numbered project folders from 3.16.0", read(HELP / "updates.md"))
         self.assertIn("An update never renames a folder of yours.", read(HELP / "updates.md"))
         self.assertIn("without their numbers", read(HELP / "repositories.md"))

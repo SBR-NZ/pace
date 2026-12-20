@@ -609,23 +609,42 @@ def check_projects(pace: Path, found: Findings, folder) -> list:
             found.add("problem", "projects", issue["message"], "Check that this computer may read the folder and that it "
                       "has finished syncing, then run the check again.")
             continue
-        if kind in ("damaged", "duplicate-id"):
-            fix = ("Two folders with one id are two projects claiming one name: ask the owner which keeps it, and give the "
-                   "other a new id with project-new." if kind == "duplicate-id" else
-                   "Ask the owner; Pace project.md is a project's identity and is never rewritten to track work.")
+        if kind in ("damaged", "duplicate-id", "duplicate-folder"):
+            fix = {"duplicate-id": "Two folders with one id are two projects claiming one name: ask the owner which keeps it, "
+                                   "and give the other a new id with project-new.",
+                   "duplicate-folder": f"Ask the owner which project the folder is. Move the other one's {pr.PROJECT_FILE} "
+                                       f"to its own folder in {pr.INFO_DIR}/, beside its own folder in {pr.PROJECTS_DIR}/, "
+                                       "on their yes."}.get(
+                kind, "Ask the owner; Pace project.md is a project's identity and is never rewritten to track work.")
             found.add("problem", "projects", issue["message"], fix)
         elif kind == "parent-mismatch":
-            found.add("warning", "projects", issue["message"], "Move the folder to sit inside its parent's folder, or ask the "
-                      "owner which parent is right.")
+            found.add("warning", "projects", issue["message"], "Move the project into its parent's folder with project-move "
+                      "--parent, or ask the owner which parent is right.")
+        elif kind == "no-folder":
+            found.add("warning", "projects", issue["message"], "If the owner renamed, moved or deleted the folder by hand, "
+                      "relink preview shows the folders it could be now, and relink apply joins it up on their yes. Its "
+                      "records keep its id whatever happens to the folder; never make the project again.",
+                      files=[issue.get("info", "")])
+        elif kind == "name-differs":
+            found.add("note", "projects", issue["message"], "Nothing needs doing: the folder is found by its number or "
+                      f"name. To give its folder in {pr.INFO_DIR}/ the same name, run relink apply on the owner's yes.",
+                      files=[issue.get("folder", "")])
+        elif kind == "info-without-project":
+            found.add("warning", "projects", issue["message"], f"Every folder in {pr.INFO_DIR}/ is a project's, or holds "
+                      "projects further in. Ask the owner what each one is: move it into its project's folder there, or "
+                      "delete it on their yes.", files=issue.get("files", [])[:10])
         else:
             found.add("warning", "projects", issue["message"], "Check the folder is available on this computer.")
     if unlabelled:
+        one = len(unlabelled) == 1
         found.add("warning", "projects", f"{plural(len(unlabelled), 'folder')} in {pr.PROJECTS_DIR}/ "
-                  f"{'has' if len(unlabelled) == 1 else 'have'} no Pace project.md: {listed(unlabelled)}.",
-                  "Ask the owner what each one is: make it a project, or move it into a project's Documents folder, as "
-                  "projects help describes.", files=unlabelled)
+                  f"{'is not a project' if one else 'are not projects'} yet: {listed(unlabelled)}.",
+                  "Ask the owner what each one is: make it a project with project-new, which uses the folder as it is; "
+                  "take the number off a folder that is simply theirs; or move it into a project's folder, as projects "
+                  "help describes.", files=unlabelled)
     check_project_names(found, projects)
     check_numbers(pace, found, projects)
+    check_layout(pace, found, projects)
     if folder is not None:
         known = {entry["id"] for entry in projects}
         used: dict = {}
@@ -642,12 +661,106 @@ def check_projects(pace: Path, found: Findings, folder) -> list:
                           "the check again. Do not make these projects again: a project may still be in a folder that was "
                           "not read, and two folders with one id is a problem of its own.", requests=requests)
             else:
-                found.add("problem", "projects", f"Records use project ids that no project in {pr.PROJECTS_DIR}/ has: {said}.",
-                          "Find each project's folder: it may have been moved out of 1 Projects/ or lost its Pace project.md, "
-                          "which holds its id. Only if a project is truly gone, make it again with the same id, as projects "
-                          "help describes.", requests=requests)
+                found.add("problem", "projects", f"Records use project ids that no project in {pr.PROJECTS_DIR}/ or "
+                          f"{pr.INFO_DIR}/ has: {said}.",
+                          f"Find each project's {pr.PROJECT_FILE}, which holds its id: it may have been moved out of "
+                          f"{pr.INFO_DIR}/ or {pr.PROJECTS_DIR}/, or deleted. Only if a project is truly gone, make it again "
+                          "with the same id, as projects help describes.", requests=requests)
     found.checked.append(f"{pr.PROJECTS_DIR}/: {plural(len(projects), 'project')}.")
     return projects
+
+
+MAX_FILES_MEASURED = 200_000  # files whose address is measured, so the check stays quick
+DEEPEST_FOLDERS = 2           # folders a working file may be below its project's folder
+
+
+def check_layout(pace: Path, found: Findings, projects: list) -> None:
+    """From 3.22.0: projects not moved over yet; copies in Final/ that a later one replaced; files whose full address
+    is past Excel's or Windows' limit, counting the Pace folder's own place as at least a typical OneDrive one; and
+    files more than two folders below their project's folder, leaving out its Final/, Sources/ and archive."""
+    waiting = sorted(entry["folder"] for entry in projects if entry["layout"] == "inside" and entry["folder_found"]
+                     and not any(pr.is_archive_dir(part) for part in Path(entry["folder"]).parts)
+                     and not pr.outside_numbering(pace, entry, {item["folder"] for item in projects}))
+    if waiting:
+        one = len(waiting) == 1
+        found.add("note", "layout", f"{plural(len(waiting), 'project')} {'keeps its' if one else 'keep their'} files in "
+                  f"Documents and {'its' if one else 'their'} {pr.PROJECT_FILE} in {'its' if one else 'their'} own folder, "
+                  f"as before release 3.22.0: {listed(waiting, 5)}.", "Both layouts work. To move them over, on the "
+                  "owner's yes, run the folders tool's shorten preview, then shorten apply, as projects help describes "
+                  "under Moving over to 3.22.0.", files=waiting[:10])
+    doubled = []
+    for entry in projects:
+        if not entry["folder_found"]:
+            continue
+        final = pr.working_dir(pace / entry["folder"]) / pr.FINAL_DIR
+        pairs = pr.superseded(final) if final.is_dir() else []
+        if pairs:
+            doubled.append((entry, len(pairs)))
+    for entry, count in doubled:
+        found.add("note", "layout", f"{entry['folder']}/{pr.FINAL_DIR}/ holds {plural(count, 'copy', 'copies')} that a later "
+                  "version of the same thing replaced, so the latest is not the only one there.", "Run the record "
+                  f"tool's keep-version --tidy --project {entry['id']}, which moves each one to the project's archive.",
+                  files=[entry["folder"]])
+    base = pace / pr.PROJECTS_DIR
+    if not base.is_dir():
+        return
+    try:
+        root = max(len(str(pace.resolve())) + 1, pr.TYPICAL_ROOT)
+    except OSError:
+        root = pr.TYPICAL_ROOT
+    owners = {}  # a project's folder, and where its files are worked on: its own folder, or its Documents/
+    for entry in projects:
+        if entry["folder_found"]:
+            owners[entry["folder"]] = pr.rel(pace, pr.working_dir(pace / entry["folder"]))
+    excel, windows, deep, looked = [], 0, [], 0
+    state = {pr.PROJECTS_DIR: None}  # for each folder walked: (its project's working folder, folders below it) or None
+    for current, dirs, files in os.walk(base):
+        here = Path(current)
+        where = pr.rel(pace, here)
+        dirs[:] = sorted(name for name in dirs if not name.startswith(".") and not pf.is_link(here / name))
+        mine = state.get(where)
+        for name in dirs:
+            inner = f"{where}/{name}"
+            if inner in owners:
+                start = owners[inner]
+                state[inner] = (start, 0) if start == inner else None
+                if start != inner:
+                    state[start] = (start, 0)
+            elif mine is None or (pr.name_key(name) in (pr.name_key(pr.FINAL_DIR), pr.name_key(pr.SOURCES_DIR))
+                                  or pr.is_archive_dir(name)) and mine[1] == 0:
+                state.setdefault(inner, None)
+            else:
+                state[inner] = (mine[0], mine[1] + 1)
+        looked += 1 + len(files)
+        if looked > MAX_FILES_MEASURED:
+            found.add("note", "layout", f"Only the first {MAX_FILES_MEASURED:,} files and folders in {pr.PROJECTS_DIR}/ "
+                      "were measured.", "")
+            break
+        for name in files:
+            if name.lower() in PLACEHOLDERS:
+                continue
+            length = root + len(where) + 1 + len(name)
+            if length >= pr.WINDOWS_PATH_LIMIT:
+                windows += 1
+            if length > pr.EXCEL_PATH_LIMIT:
+                excel.append((length, f"{where}/{name}"))
+            if mine is not None and mine[1] > DEEPEST_FOLDERS:
+                deep.append(f"{where}/{name}")
+    if excel:
+        longest = [path for _, path in sorted(excel, reverse=True)[:3]]
+        found.add("note", "layout", f"{plural(len(excel), 'file')} in {pr.PROJECTS_DIR}/ {'has' if len(excel) == 1 else 'have'} "
+                  f"a full address longer than Excel's {pr.EXCEL_PATH_LIMIT} characters, {windows} of them "
+                  f"{pr.WINDOWS_PATH_LIMIT} or more, past which Office and other Windows tools stop, counting this Pace "
+                  f"folder's own place as at least {pr.TYPICAL_ROOT} characters. The longest: {listed(longest, 3)}.",
+                  "On the owner's yes, shorten a folder or file name on the way, or keep a long-pathed set as one zip in "
+                  "the project's archive, as projects help describes under Long paths.", files=longest)
+    if deep:
+        folders = sorted({str(Path(path).parent.as_posix()) for path in deep})
+        found.add("note", "layout", f"{plural(len(deep), 'working file')} {'is' if len(deep) == 1 else 'are'} more than "
+                  f"{DEEPEST_FOLDERS} folders below {'its' if len(deep) == 1 else 'their'} project's folder, in "
+                  f"{plural(len(folders), 'folder')}: {listed(folders, 5)}.", "Nothing needs doing now. When the owner "
+                  "next tidies, move a finished set into the project's archive, or ask whether it is a project of its own.",
+                  files=folders[:10])
 
 
 def check_project_names(found: Findings, projects: list) -> None:

@@ -399,8 +399,10 @@ details.files { padding-left: 0; }
 </details>
 <!-- only when some projects have no open work, target or status, in them or in any project inside them -->
 <p class="quiet">No open work recorded: {{those projects' names}}.</p>
-<!-- only when 1 Projects/ holds folders with no Pace project.md -->
-<p class="quiet">Folders with no Pace project.md: {{their places}}. Ask the owner what each one is.</p>
+<!-- only when 1 Projects/ holds folders that are not projects yet -->
+<p class="quiet">Folders that are not a project yet: {{their places}}. Ask the owner what each one is.</p>
+<!-- only when some projects' folders were not found in 1 Projects/ -->
+<p class="quiet">No folder found in 1 Projects/ for: {{those projects' names}}. Ask the owner whether it was renamed, moved or deleted; relink preview shows the folders it could be.</p>
 </section>
 </section>
 <!-- end: every project view -->
@@ -530,12 +532,12 @@ details.files { padding-left: 0; }
 </ul>
 </section>
 <section class="part refs">
-<!-- When it has none, write <p class="quiet">Documents and repository references: none.</p> instead. -->
+<!-- When it has none, write <p class="quiet">Files and repository references: none.</p> instead. -->
 <details class="files">
-<summary>Documents and repository references <span class="n">{{number}}</span></summary>
+<summary>Files and repository references <span class="n">{{number}}</span></summary>
 <ul class="files">
-<!-- repeat: one per folder or file at the top of the project's Documents/, and one per repository reference, by its place in the Pace folder -->
-<li>{{place, such as 1 Projects/Kowhai Books/Budget 2027/Documents/Deliverables}}</li>
+<!-- repeat: one per folder or file at the top of the project's folder (its Documents/, for a project not moved over yet), other than a project inside it; one per page in its folder in Project info/, other than Pace project.md; and one per repository reference, by its place in the Pace folder -->
+<li>{{place, such as 1 Projects/01. Kowhai Books/02. Budget 2027/Meetings}}</li>
 </ul>
 </details>
 </section>

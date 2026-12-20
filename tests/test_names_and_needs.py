@@ -53,7 +53,7 @@ class OneNameTests(Case):
     99. Archive/, so the two looked the same on every page and the new one could take the old one's number too."""
 
     def test_a_name_another_project_in_the_parent_has_is_refused_wherever_it_is(self):
-        self.assertEqual(self.new("feier-2025", "Dezember Feier")[0]["folder"], "1 Projects/01. Dezember Feier")
+        project(self.pace, "feier-2025", "01. Dezember Feier")  # made before 3.22.0: its Pace project.md goes with it
         (self.pace / "1 Projects/99. Archive").mkdir()
         (self.pace / "1 Projects/01. Dezember Feier").rename(self.pace / "1 Projects/99. Archive/01. Dezember Feier")
         for name in ("Dezember Feier", "dezember feier"):
@@ -66,6 +66,18 @@ class OneNameTests(Case):
                 self.assertFalse((self.pace / "1 Projects/01. Dezember Feier").exists())
         self.assertEqual(self.new("feier-2026", "Dezember Feier 2026")[0]["status"], "saved")
 
+    def test_a_project_whose_folder_was_moved_by_hand_keeps_its_name(self):
+        # From 3.22.0 its Pace project.md stays in Project info/ when its folder is moved by hand, so its folder is not
+        # found, never guessed, and the name is refused, naming where its folder should be.
+        self.assertEqual(self.new("feier-2025", "Dezember Feier")[0]["folder"], "1 Projects/01. Dezember Feier")
+        (self.pace / "1 Projects/99. Archive").mkdir()
+        (self.pace / "1 Projects/01. Dezember Feier").rename(self.pace / "1 Projects/99. Archive/01. Dezember Feier")
+        out, code = self.new("feier-2026", "Dezember Feier")
+        self.assertEqual((out["status"], code), ("not-saved", 1), out)
+        self.assertIn("another project with no parent is already named Dezember Feier: 1 Projects/01. Dezember Feier "
+                      "(id feier-2025).", out["message"])
+        self.assertFalse((self.pace / "1 Projects/01. Dezember Feier").exists())
+
     def test_inside_a_client_too(self):
         self.new("kowhai", "Kowhai Books")
         self.new("kowhai-web", "Website", "kowhai")
@@ -74,8 +86,9 @@ class OneNameTests(Case):
         (client / "02. Website").rename(client / "Old work/02. Website")
         out, code = self.new("kowhai-web-2027", "Website", "kowhai")
         self.assertEqual((out["status"], code), ("not-saved", 1), out)
-        self.assertIn("another project of Kowhai Books is already named Website: 1 Projects/01. Kowhai Books/Old work/"
-                      "02. Website (id kowhai-web).", out["message"])
+        # Moved by hand, its folder is not found, and the name is refused, naming where its folder should be.
+        self.assertIn("another project of Kowhai Books is already named Website: 1 Projects/01. Kowhai Books/02. Website "
+                      "(id kowhai-web).", out["message"])
 
 
 class SameNameElsewhereTests(Case):

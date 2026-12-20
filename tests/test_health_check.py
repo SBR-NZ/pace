@@ -45,6 +45,18 @@ def write_project(pace: Path, pid: str, name: str, parent: str = "none", inside:
     return folder
 
 
+def write_info_project(pace: Path, pid: str, folder: str, parent: str = "none") -> Path:
+    """A project as release 3.22.0 makes it: its folder in 1 Projects/ holds only the owner's files, and its
+    Pace project.md is in the folder of the same name and place in Project info/."""
+    (pace / "1 Projects" / folder).mkdir(parents=True, exist_ok=True)
+    info = pace / "Project info" / folder
+    info.mkdir(parents=True, exist_ok=True)
+    (info / "Pace project.md").write_text(f"---\nformat: project-1\nid: {pid}\nparent: {parent}\n"
+                                          "created: 2026-10-20T09:00:00+13:00\nby: Test\n---\n\nInvented work.\n",
+                                          encoding="utf-8")
+    return pace / "1 Projects" / folder
+
+
 def write_record(pace: Path, request: str, kind: str = "action", subject: str = "Board pack", body: str = "Invented work.",
                  **fields) -> Path:
     project = pr.REQUEST.match(request).group(2) if pr.REQUEST.match(request) else "none"
@@ -74,9 +86,10 @@ def setUpModule():
     text = text.replace(f"{MARK}\n## Time zone", f"{MARK}\nOwner: {OWNER}\n\n## Time zone")
     text = text.replace(f"{MARK}\n## Help", f"{MARK}\nTime zone: Pacific/Auckland\n\n## Help")
     pace_md.write_text(text, encoding="utf-8")
-    # Numbered, as projects are from 3.16.0; Repos/ mirrors them by their names, without the numbers.
-    client = write_project(folder, "kowhai", "01. Kowhai Books", documents="01. Documents")
-    write_project(folder, "kowhai-budget", "02. Budget 2027", parent="kowhai", inside=client, documents="01. Documents")
+    # Numbered, as projects are from 3.16.0, and laid out as from 3.22.0; Repos/ mirrors them by their names, without the
+    # numbers.
+    write_info_project(folder, "kowhai", "01. Kowhai Books")
+    write_info_project(folder, "kowhai-budget", "01. Kowhai Books/02. Budget 2027", parent="kowhai")
     write_record(folder, "20261025T010000Z--kowhai-budget--act001", owed_by=OWNER, state="open")
     write_record(folder, "20261025T020000Z--kowhai--act002", subject="Site copy", owed_by="Ana Ruiz", state="open")
     (folder / "Repos/Kowhai Books/Budget 2027/budget-model").mkdir(parents=True)
@@ -274,7 +287,8 @@ class RecordTests(CheckCase):
         write_record(self.pace, "20261025T071000Z--kowhai--chg001", kind="change", subject="Plan", target="end of year")
         out = self.check()
         [unknown] = self.found(out, "projects", "problem")
-        self.assertEqual(unknown["message"], "Records use project ids that no project in 1 Projects/ has: kahu-trust (1 record).")
+        self.assertEqual(unknown["message"], "Records use project ids that no project in 1 Projects/ or Project info/ has: "
+                                             "kahu-trust (1 record).")
         [target] = self.found(out, "records", "warning")
         self.assertIn("gives the target 'end of year', which is not a real date", target["message"])
 
@@ -282,12 +296,13 @@ class RecordTests(CheckCase):
 class ProjectAndRepoTests(CheckCase):
     def test_project_folders_that_need_the_owner(self):
         write_project(self.pace, "kowhai", "Kowhai Books copy")
-        (self.pace / "1 Projects/Misc").mkdir()
+        (self.pace / "1 Projects/03. Misc").mkdir()
+        (self.pace / "1 Projects/Owner's notes").mkdir()  # no number: simply the owner's, so not named
         out = self.check()
         found = sorted((item["level"], item["message"]) for item in self.found(out, "projects"))
         self.assertEqual([level for level, _ in found], ["problem", "warning"])
         self.assertTrue(found[0][1].startswith("Project id kowhai is used by 2 folders"), found[0][1])
-        self.assertEqual(found[1][1], "1 folder in 1 Projects/ has no Pace project.md: 1 Projects/Misc.")
+        self.assertEqual(found[1][1], "1 folder in 1 Projects/ is not a project yet: 1 Projects/03. Misc.")
 
     def test_repository_references_name_a_real_project_in_its_place(self):
         moved = self.pace / "Repos/budget-model"

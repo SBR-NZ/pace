@@ -285,8 +285,9 @@ class LowFindingTests(Case):
 
     def test_l10_pace_md_says_where_a_projects_files_are_before_it_is_numbered(self):
         for root in (PACE_FOLDER, PACE_FOLDER.parent / "example"):
-            self.assertIn("with its files in `01. Documents/` (`Documents/` in a project not numbered yet)",
-                          read(root / "Pace.md"))
+            # From 3.22.0 a project keeps its files in its own folder; one not moved over yet, as before.
+            self.assertIn("A project not moved over yet keeps its files in `01. Documents/` (`Documents/` in a project not "
+                          "numbered yet).", read(root / "Pace.md"))
 
 
 class DowngradeTests(unittest.TestCase):

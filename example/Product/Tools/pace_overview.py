@@ -1097,8 +1097,13 @@ def every_project_view(folder: Folder) -> dict:
     if idle:
         lines.append(f'<p class="quiet">No open work recorded: {", ".join(folder.ref_label(pid) for pid in idle)}.</p>')
     if folder.unlabelled:
-        lines.append(f'<p class="quiet">Folders with no Pace project.md: {esc(", ".join(folder.unlabelled))}. '
+        lines.append(f'<p class="quiet">Folders that are not projects yet: {esc(", ".join(folder.unlabelled))}. '
                      "Ask the owner what each one is.</p>")
+    lost = sorted(pid for pid, entry in folder.projects.items() if not entry.get("folder_found", True))
+    if lost:
+        lines.append(f'<p class="quiet">No folder found in {esc(pr.PROJECTS_DIR)}/ for: '
+                     f'{", ".join(folder.ref_label(pid) for pid in lost)}. Ask the owner whether it was renamed, moved or '
+                     "deleted; relink preview shows the folders it could be.</p>")
     lines += ["</section>", "</section>", "<!-- end: every project view -->"]
     week = folder.week()
     lines = (["<!-- start: every project view -->", '<section class="view">']
@@ -1192,11 +1197,23 @@ def one_project_view(folder: Folder, pid: str) -> dict:
         lines += rows(found_rows) + ["</section>"]
     places = []
     documents = pr.working_dir(folder.pace / entry["folder"])
+    # A child project's folder is listed with its own view, not here; Pace's pages in Project info/ are listed too.
+    children = {folder.projects[kid]["folder"] for kid in folder.projects if folder.projects[kid].get("parent") == pid}
     try:
-        if documents.is_dir():
-            places += sorted(pr.rel(folder.pace, path) for path in documents.iterdir() if path.name.lower() not in pr.IGNORED_NAMES)
+        if entry.get("folder_found", True) and documents.is_dir():
+            places += sorted(pr.rel(folder.pace, path) for path in documents.iterdir()
+                             if path.name.lower() not in pr.IGNORED_NAMES and path.name != pr.PROJECT_FILE
+                             and pr.rel(folder.pace, path) not in children)
     except OSError as error:
         folder.problems.append(f"{pr.rel(folder.pace, documents)} could not be listed ({error}).")
+    if entry.get("layout") == "info":
+        info = folder.pace / entry["info"]
+        try:
+            places += sorted(pr.rel(folder.pace, path) for path in info.iterdir()
+                             if path.name.lower() not in pr.IGNORED_NAMES and path.name not in (pr.PROJECT_FILE, pr.MOVES_FILE)
+                             and not (path / pr.PROJECT_FILE).is_file())
+        except OSError as error:
+            folder.problems.append(f"{entry['info']} could not be listed ({error}).")
     # A project's own repository reference names it as the home; a link file names the project that uses it.
     repos = folder.pace / "Repos"
     if repos.is_dir():
@@ -1213,10 +1230,10 @@ def one_project_view(folder: Folder, pid: str) -> dict:
                 places.append(pr.rel(folder.pace, path))
     lines += ['<section class="part refs">']
     if places:
-        lines += ['<details class="files">', f'<summary>Documents and repository references <span class="n">{len(places)}</span></summary>',
+        lines += ['<details class="files">', f'<summary>Files and repository references <span class="n">{len(places)}</span></summary>',
                   '<ul class="files">'] + [f"<li>{esc(place)}</li>" for place in places] + ["</ul>", "</details>"]
     else:
-        lines.append('<p class="quiet">Documents and repository references: none.</p>')
+        lines.append('<p class="quiet">Files and repository references: none.</p>')
     lines += ["</section>", "</section>", "<!-- end: one project view -->"]
     week = folder.week(set(family))
     lines = (["<!-- start: one project view -->", '<section class="view">']

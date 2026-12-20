@@ -286,9 +286,9 @@ class RecordToolHintTests(PaceFolder):
 
     def test_an_exact_act_named_by_its_older_path_is_still_the_same_file(self):
         # The review found the record tool mapped a recorded old path but not one given on the command line.
-        act = self.pace / BUDGET_DIR / DOCS / "close.txt"
+        act = self.pace / BUDGET_DIR / "close.txt"
         act.write_bytes(b"Invented October close.\n")
-        relative = f"{BUDGET_DIR}/{DOCS}/close.txt"
+        relative = f"{BUDGET_DIR}/close.txt"
         shown = self.run_tool("propose", "--act", "Accept October close", "--act-file", relative)[0]["act_sha256"]
         request = self.new_request()
         out, _ = self.run_tool("confirm", "--request", request, "--project", BUDGET, "--subject", "October close",

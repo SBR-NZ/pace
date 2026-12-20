@@ -475,7 +475,7 @@ class TemplateTests(unittest.TestCase):
         for phrase in ("Python 3.9 or later", "never replacing a file", "reads it back", "--template",
                        "takes only the style block, wordmark and footer from it",
                        "`saved` only when the page was saved and read back", "`placed-not-confirmed`", "`not-made`",
-                       "no `Pace project.md`", "It changes no record."):
+                       "that are not projects yet", "any project whose folder was not found", "It changes no record."):
             self.assertIn(phrase, tool_help)
         for status in ("saved", "placed-not-confirmed", "not-saved", "not-made"):
             self.assertIn(f'"{status}"', read(TOOL))

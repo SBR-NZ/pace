@@ -334,7 +334,7 @@ class ConfirmationCase(PaceFolder):
 
     def setUp(self):
         super().setUp()
-        self.act = self.pace / BUDGET_DIR / DOCS / "close.txt"
+        self.act = self.pace / BUDGET_DIR / "close.txt"
         self.act.write_bytes(b"Invented October close: accept version A.\n")
 
     def confirm(self) -> str:

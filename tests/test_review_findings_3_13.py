@@ -172,11 +172,11 @@ class ConnectionStepTests(unittest.TestCase):
         steps = hosts_section(CONNECTION_STEPS)
         rule = step(steps, 5)
         self.assertTrue(rule.startswith("**Never replace, rename, move or delete what Pace keeps as it is:**"), rule)
-        for kept in ("a record", "a project's `Pace project.md`", "a file in `Sources/` or `Archive/`",
+        for kept in ("a record", "a project's `Pace project.md`", "a file in `Sources/`, `Final/` or `Archive/`",
                      "a saved page in `2 Views/`", "anything in `Product/` or `Release record/`",
                      "Anything else is moved, renamed or deleted only on the owner's yes."):
             self.assertIn(kept, rule)
-        self.assertIn("Make every other new file, such as a page in `2 Views/` or a copy in `Archive/`, the same way.",
+        self.assertIn("Make every other new file, such as a page in `2 Views/` or a copy in a project's `Final/`, the same way.",
                       step(steps, 3))
         self.assertNotIn("as reliable as on a computer", steps)
         self.assertIn("through a connection nothing refuses for the assistant, so it follows these steps", steps)

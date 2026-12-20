@@ -39,8 +39,9 @@ def without_time_zones(code: str, *args: str) -> subprocess.CompletedProcess:
 
 
 def moved_away(case: Case) -> None:
-    """Dezember Feier made, then moved into 99. Archive/ with its number."""
-    case.new("feier-2025", "Dezember Feier")
+    """Dezember Feier made, then moved into 99. Archive/ with its number. Made before 3.22.0, so its Pace project.md is
+    in its folder and goes with it."""
+    project(case.pace, "feier-2025", "01. Dezember Feier")
     (case.pace / "1 Projects/99. Archive").mkdir()
     (case.pace / "1 Projects/01. Dezember Feier").rename(case.pace / "1 Projects/99. Archive/01. Dezember Feier")
 
@@ -62,8 +63,8 @@ class FolderBesideTests(Case):
                 self.assertEqual((out["status"], code), ("not-saved", 1), out)
                 self.assertIn("another project with no parent is already named Dezember Feier: 1 Projects/99. Archive/"
                               "01. Dezember Feier (id feier-2025).", out["message"])
-                self.assertIn(f"1 Projects/{beside}/ has that name too, with no Pace project.md: ask the owner what it "
-                              "is.", out["message"])
+                self.assertIn(f"1 Projects/{beside}/ has that name too, and is not a project: ask the owner what it is.",
+                              out["message"])
                 self.assertFalse((folder / pr.PROJECT_FILE).exists())
                 shutil.rmtree(folder)
 
@@ -79,7 +80,7 @@ class ProjectBesideTests(Case):
         self.assertEqual((out["status"], code), ("already-saved", 0), out)
         out, code = self.new("feier-2027", "Dezember Feier")
         self.assertEqual((out["status"], code), ("conflict", 1), out)
-        self.assertIn("already has a different project identity", out["message"])
+        self.assertIn("1 Projects/01. Dezember Feier is already the folder of project feier-2026", out["message"])
 
 
 class PartialScanTests(Case):
@@ -94,8 +95,8 @@ class PartialScanTests(Case):
         out, code = self.new("feier-2026", "Dezember Feier")
         self.assertEqual((out["status"], code), ("saved", 0), out)
         self.assertEqual(out["not_read"], ["1 Projects/99. Archive"])
-        self.assertIn("Not all of 1 Projects/ could be checked, such as 1 Projects/99. Archive/, so a project there with "
-                      "this id or name may have been missed.", out["message"])
+        self.assertIn("Not all of 1 Projects/ and Project info/ could be checked, such as 1 Projects/99. Archive/, so a "
+                      "project there with this id or name may have been missed.", out["message"])
         out, code = self.new("garden", "Garden plans")
         self.assertEqual(out.get("not_read"), ["1 Projects/99. Archive"], out)
 

@@ -67,7 +67,7 @@ Each header line is `name: value`. A value that runs over several lines continue
 | `confirmation-request` | For a client reference | The request id of the linked owner confirmation. |
 | `approval-system`, `approval-approver`, `approval-decision`, `approval-time`, `approval-reference` | For a client reference | The client-supplied Teams or Power Automate decision details, separate from the owner's words. |
 
-The text below the header must not be empty. Keep records short; long material belongs in a project's `Documents/` folder, referred to from the record.
+The text below the header must not be empty. Keep records short; long material belongs in a file in the project's folder, referred to from the record.
 
 ### Kinds
 
